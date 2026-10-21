@@ -106,3 +106,9 @@ When testing changes:
 5. Test button appearance on different YouTube layouts (desktop, theater mode, fullscreen)
 6. Verify popup styling and functionality
 7. Test icon visibility across different Chrome UI states
+
+<!-- BEGIN odd-w -->
+## Flujo por defecto: ODD-W
+
+ODD-W (*Organic Driven Development* por wallets, 20-oct-2026) es el flujo por defecto de quien lidera la sesión con Federico: preguntas, revisiones y propuestas en solo lectura; clasificar tamaño y ruta (inline solo si el contrato costaría más que el cambio, ≈ ≤100 líneas, y nunca con riesgo de datos o seguridad; si no, despacho por nivel a la primera wallet con aire, leyendo la cuota antes y rotando en vez de reintentar); para lo grande, documento de feature `odd/tasks/<feature>.md` con la spec textual; test-first y línea `Risk:` en cada cambio; crítico de otra familia solo con riesgo alto. **Antes de tu primer cambio leé el texto completo: `G:/GitHub/ai-stack-models/policy/odd-rule.md`.** No aplica a un worker o revisor que ejecuta un contrato acotado.
+<!-- END odd-w -->
