@@ -14,30 +14,20 @@
 // Track last unknown access_key to avoid duplicate notifications
 let lastUnknownAccessKey = null;
 
-// Auto-copy notification management - only notify once per session/tab
-let autoCopyState = {
-  notifiedTabs: new Set(), // Track which tabs have been notified
-  sessionNotified: false    // Track if we've notified in this session
-};
-
-// Auto-copy notification - only show once per tab/session
+// Auto-copy notification - only once per tab. Kept in storage.session because
+// the suspended service worker loses its globals. Tab ids are not reused within
+// a browser session, so closed tabs need no cleanup.
 async function notifyAutoCopyIfNeeded(url, tabId) {
-  // If we've already notified this tab, skip
-  if (autoCopyState.notifiedTabs.has(tabId)) {
-    return;
+  const firstTime = await serial(async () => {
+    const { autoCopyTabs = [] } = await chrome.storage.session.get(['autoCopyTabs']);
+    if (autoCopyTabs.includes(tabId)) return false;
+    await chrome.storage.session.set({ autoCopyTabs: [...autoCopyTabs, tabId] });
+    return true;
+  });
+  if (firstTime) {
+    await showNotification('Auto-copy: Room URL copied to clipboard!', 'success');
   }
-
-  // Mark this tab as notified
-  autoCopyState.notifiedTabs.add(tabId);
-
-  // Show notification
-  await showNotification('Auto-copy: Room URL copied to clipboard!', 'success');
 }
-
-// Clean up closed tabs from notification tracking
-chrome.tabs.onRemoved.addListener((tabId) => {
-  autoCopyState.notifiedTabs.delete(tabId);
-});
 
 // Auto-sync: Listen for W2G URL visits and extract room ID
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
