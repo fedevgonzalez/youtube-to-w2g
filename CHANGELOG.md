@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- All YouTube selectors now live in one module (`js/selectors.js`), grouped by place and in fallback order, so a YouTube markup change is a one-line fix. No behavior change
+
 ## [1.3.0] - 2026-10-01
 
 ### Fixed

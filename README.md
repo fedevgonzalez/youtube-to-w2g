@@ -122,6 +122,7 @@ youtube-to-w2g/
 ├── js/                   # JavaScript files
 │   ├── background.js     # Service worker
 │   ├── content.js        # Content script
+│   ├── selectors.js      # Every YouTube selector, in one place
 │   └── popup.js          # Popup logic
 └── assets/               # Resource files
     ├── icons/            # Extension icons

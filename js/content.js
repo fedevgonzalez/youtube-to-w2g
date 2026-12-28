@@ -164,16 +164,7 @@ function cleanVideoTitle(title) {
 // Function to get video title
 function getVideoTitle() {
   // Try multiple selectors for YouTube title
-  const titleSelectors = [
-    'h1.ytd-video-primary-info-renderer yt-formatted-string.ytd-video-primary-info-renderer',
-    'h1.title.style-scope.ytd-video-primary-info-renderer',
-    'ytd-watch-metadata h1 yt-formatted-string',
-    '#title h1 yt-formatted-string',
-    'h1.ytd-watch-metadata yt-formatted-string',
-    '#above-the-fold h1',
-    'meta[property="og:title"]',
-    'meta[name="title"]'
-  ];
+  const titleSelectors = YT_SELECTORS.title;
   
   let title = null;
   
@@ -214,7 +205,7 @@ function getVideoTitle() {
     }
     
     // Last resort: try more specific selectors
-    const retryElement = document.querySelector('ytd-watch-metadata h1 yt-formatted-string, #title h1 yt-formatted-string');
+    const retryElement = document.querySelector(YT_SELECTORS.titleRetry);
     if (retryElement && retryElement.textContent.trim()) {
       return cleanVideoTitle(retryElement.textContent.trim());
     }
@@ -531,17 +522,7 @@ function isChannelElement(element) {
   if (!element) return false;
   
   // Check common channel element indicators
-  const channelIndicators = [
-    'channel-name',
-    'channel-info',
-    'byline',
-    'owner',
-    'author',
-    'creator',
-    'subscriber',
-    'channel-thumbnail',
-    'ytd-channel-name'
-  ];
+  const channelIndicators = YT_SELECTORS.channelIndicators;
   
   const elementClasses = element.className?.toLowerCase() || '';
   const elementId = element.id?.toLowerCase() || '';
@@ -559,7 +540,7 @@ function isChannelElement(element) {
   }
   
   // Additional check: if the element is within a channel info section
-  const channelSection = element.closest('ytd-channel-name, [id*="channel"], [class*="channel-name"]');
+  const channelSection = element.closest(YT_SELECTORS.channelName);
   if (channelSection) {
     return true;
   }
@@ -570,21 +551,7 @@ function isChannelElement(element) {
 // Function to get video title from container element
 function getVideoTitleFromContainer(container) {
   // Priority order of selectors for video titles
-  const titleSelectors = [
-    // Most specific selectors first
-    '#video-title[aria-label]',
-    '#video-title-link[aria-label]',
-    'a#video-title',
-    'a#video-title-link',
-    'yt-formatted-string#video-title',
-    'span#video-title',
-    // Less specific but still good
-    'h3 a[aria-label]:not([href*="/channel/"]):not([href*="/@"])',
-    'a.ytLockupMetadataViewModelTitle[aria-label]',
-    'a.yt-lockup-metadata-view-model__title[aria-label]',
-    // Generic but filtered
-    'a[aria-label]:not([href*="/channel/"]):not([href*="/@"])'
-  ];
+  const titleSelectors = YT_SELECTORS.cardTitle;
   
   for (const selector of titleSelectors) {
     const element = container.querySelector(selector);
@@ -612,11 +579,8 @@ function getVideoTitleFromContainer(container) {
 
 // Structural thumbnail discovery: any /watch?v= or /shorts/ anchor that wraps
 // thumbnail media is a host, regardless of the (frequently renamed) YouTube classes.
-const THUMB_MEDIA = 'img, yt-image, yt-thumbnail-view-model';
-const THUMB_EXCLUDE = '#movie_player, .html5-video-player, [class*="ytp-"], ytd-masthead, ytd-guide-renderer, ytd-channel-renderer, ytd-comments, ytd-comment-view-model, ytd-comment-thread-renderer, ytd-ad-slot-renderer, ytd-in-feed-ad-layout-renderer, ytd-display-ad-renderer, ytd-promoted-video-renderer, ytd-banner-promo-renderer';
 // music.youtube.com and studio.youtube.com are also matched by the manifest but have no thumbnails to decorate
 const SKIP_THUMBNAILS = ['music.youtube.com', 'studio.youtube.com'].includes(location.hostname);
-const CARD_SELECTOR = 'yt-lockup-view-model, ytm-shorts-lockup-view-model, ytd-video-renderer, ytd-compact-video-renderer, ytd-rich-item-renderer, ytd-grid-video-renderer, ytd-playlist-video-renderer, ytd-playlist-panel-video-renderer, ytd-reel-item-renderer';
 
 // Video id of a /watch?v= or /shorts/ href, else null
 function videoIdFromHref(href) {
@@ -633,7 +597,7 @@ function resolveThumbVideo(host) {
   const links = [host.closest('a[href]'), ...host.querySelectorAll('a[href]')].filter(Boolean);
   const link = links.find(a => videoIdFromHref(a.href));
   if (!link) return {};
-  const card = host.closest(CARD_SELECTOR) || host.parentElement || host;
+  const card = host.closest(YT_SELECTORS.card) || host.parentElement || host;
   const title = getVideoTitleFromContainer(card) ||
     card.querySelector('h3')?.textContent.trim() ||
     link.getAttribute('aria-label') || link.title || link.querySelector('img[alt]')?.alt || '';
@@ -666,10 +630,10 @@ function addButtonToThumbnail(host) {
 // Function to process all video thumbnails on the page
 function processVideoThumbnails() {
   if (SKIP_THUMBNAILS) return;
-  document.querySelectorAll('a[href*="/watch"], a[href*="/shorts/"]').forEach(a => {
+  document.querySelectorAll(YT_SELECTORS.thumbLink).forEach(a => {
     if (a.classList.contains('w2g-thumb-host') || !videoIdFromHref(a.href)) return;
     // innermost anchor only (playlist rows wrap the thumbnail anchor in another one)
-    if (!a.querySelector(THUMB_MEDIA) || a.querySelector('a[href]') || a.closest(THUMB_EXCLUDE)) return;
+    if (!a.querySelector(YT_SELECTORS.thumbMedia) || a.querySelector('a[href]') || a.closest(YT_SELECTORS.thumbExclude)) return;
     addButtonToThumbnail(a);
   });
 }
@@ -686,14 +650,14 @@ function injectButton() {
   }
   
   // Wait for player controls to load
-  const playerControls = document.querySelector('.ytp-left-controls');
+  const playerControls = document.querySelector(YT_SELECTORS.playerControls);
   if (!playerControls || w2gButton) return;
   
   // Create and inject the button
   w2gButton = createW2GButton();
   
   // Find the volume panel to insert after it
-  const volumePanel = playerControls.querySelector('.ytp-volume-area, .ytp-volume-panel');
+  const volumePanel = playerControls.querySelector(YT_SELECTORS.volumePanel);
   if (volumePanel && volumePanel.nextSibling) {
     playerControls.insertBefore(w2gButton, volumePanel.nextSibling);
   } else {
@@ -773,7 +737,7 @@ function extractVideoIdFromEmbed(source) {
       if (extracted) return extracted;
     }
 
-    // Try parent link (for elements inside <a> tags like .ytp-videowall-still)
+    // Try parent link (for elements inside <a> tags like an endscreen still)
     const parentLink = source.closest('a');
     if (parentLink && parentLink.href) {
       const extracted = extractVideoIdFromEmbed(parentLink.href);
@@ -781,7 +745,7 @@ function extractVideoIdFromEmbed(source) {
     }
 
     // Try to extract from background-image URL (thumbnail images)
-    const imageDiv = source.querySelector('.ytp-videowall-still-image');
+    const imageDiv = source.querySelector(YT_SELECTORS.endscreenImage);
     if (imageDiv) {
       const bgImage = window.getComputedStyle(imageDiv).backgroundImage;
       if (bgImage && bgImage !== 'none') {
@@ -806,12 +770,7 @@ function extractVideoIdFromEmbed(source) {
  */
 function getEndscreenVideoTitle(element) {
   // Try various selectors for title in endscreen
-  const titleSelectors = [
-    '.ytp-videowall-still-info-title',
-    '.ytp-ce-video-title',
-    '.ytp-ce-element-title',
-    '[class*="title"]'
-  ];
+  const titleSelectors = YT_SELECTORS.endscreenTitle;
 
   for (const selector of titleSelectors) {
     const titleEl = element.querySelector(selector);
@@ -979,15 +938,8 @@ function showEmbedNotification(message, type = 'info') {
  * Processes all endscreen videos and adds Y2W buttons
  */
 function processEndscreenVideos() {
-  // Selectors for endscreen video elements
-  const endscreenSelectors = [
-    '.ytp-videowall-still',           // Main endscreen videos
-    '.ytp-ce-video',                  // Card-style endscreen videos
-    '.ytp-ce-element[data-video-id]', // Elements with video ID
-    '.ytp-endscreen-element'          // Generic endscreen elements
-  ];
-
-  const videos = document.querySelectorAll(endscreenSelectors.join(', '));
+  // Selectors for endscreen video elements, one query
+  const videos = document.querySelectorAll(YT_SELECTORS.endscreenVideo.join(', '));
 
   videos.forEach(video => {
     // Only process elements that have a video ID or look like video links
@@ -1007,7 +959,7 @@ function setupEndscreenObserver() {
 
   endscreenObserver = new MutationObserver((mutations) => {
     // Check if endscreen became visible
-    const endscreen = document.querySelector('.ytp-endscreen-content, .ytp-ce-element');
+    const endscreen = document.querySelector(YT_SELECTORS.endscreenVisible);
     if (endscreen) {
       // Debounce processing
       clearTimeout(endscreenObserver.timeout);
@@ -1018,7 +970,7 @@ function setupEndscreenObserver() {
   });
 
   // Observe the player for endscreen changes
-  const player = document.querySelector('#movie_player, .html5-video-player');
+  const player = document.querySelector(YT_SELECTORS.player);
   if (player) {
     endscreenObserver.observe(player, {
       childList: true,
@@ -1162,7 +1114,7 @@ function initEmbeddedMode() {
 
   // Also check periodically for endscreen (backup)
   setInterval(() => {
-    const endscreen = document.querySelector('.ytp-endscreen-content');
+    const endscreen = document.querySelector(YT_SELECTORS.endscreenContent);
     if (endscreen && endscreen.offsetParent !== null) { // Check if visible
       processEndscreenVideos();
     }
@@ -1181,7 +1133,7 @@ function setupThumbnailObserver() {
     // Ignore churn inside the player (captions, ads) and our own nodes
     const relevant = mutations.some(m => {
       const el = m.target.nodeType === 1 ? m.target : m.target.parentElement;
-      return el && !el.closest('#movie_player, .html5-video-player, [class*="w2g-"]');
+      return el && !el.closest(`${YT_SELECTORS.player}, [class*="w2g-"]`);
     });
     if (!relevant) return;
     // Debounce processing to avoid excessive calls
@@ -1192,7 +1144,7 @@ function setupThumbnailObserver() {
   if (SKIP_THUMBNAILS) return;
 
   // Start observing
-  const targetNode = document.querySelector('#content, #page-manager, body');
+  const targetNode = document.querySelector(YT_SELECTORS.observeRoot);
   if (targetNode) {
     thumbnailObserver.observe(targetNode, {
       childList: true,
