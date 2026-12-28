@@ -86,7 +86,7 @@ if (isExtensionValid()) {
   try {
     chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       if (request.action === 'showNotification') {
-        showNotification(request.message, request.type);
+        showNotification(request.message, request.type, request.goToRoom === true);
         sendResponse({ success: true });
       }
       return true;
@@ -292,7 +292,7 @@ function sendVideo(button, getVideo, queue) {
         } else {
           message = 'Video added to W2G!';
         }
-        showNotification(message, 'success');
+        showNotification(message, 'success', !!response.roomUrl);
         flash('success');
       } else {
         showNotification(response.error || 'Failed to add video', 'error');
@@ -331,7 +331,7 @@ const NotificationManager = {
     this.notifications = [];
   },
 
-  show(message, type = 'info') {
+  show(message, type = 'info', goToRoom = false) {
     // Remove oldest if at capacity
     if (this.notifications.length >= this.MAX_NOTIFICATIONS) {
       const oldest = this.notifications[0];
@@ -346,10 +346,10 @@ const NotificationManager = {
       }
     }
 
-    this.create(message, type);
+    this.create(message, type, goToRoom);
   },
 
-  create(message, type) {
+  create(message, type, goToRoom) {
     // Create notification element
     const element = document.createElement('div');
     element.className = `w2g-notification ${type}`;
@@ -362,7 +362,7 @@ const NotificationManager = {
 
     // Add "Go to Room" button if needed. The room address is never kept in
     // the page: the service worker looks it up when the button is clicked.
-    if (type === 'success') {
+    if (goToRoom && type === 'success') {
       const buttonContainer = document.createElement('div');
       buttonContainer.className = 'w2g-notification-actions';
 
@@ -481,8 +481,8 @@ const NotificationManager = {
 NotificationManager.init();
 
 // Unified notification function - single entry point
-function showNotification(message, type = 'info') {
-  NotificationManager.show(message, type);
+function showNotification(message, type = 'info', goToRoom = false) {
+  NotificationManager.show(message, type, goToRoom);
 }
 
 // Function to handle "Go to Room" button click
