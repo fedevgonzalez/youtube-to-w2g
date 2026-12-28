@@ -46,6 +46,9 @@ The extension also opens rooms on w2g.tv in a browser tab, so W2G receives the r
 ## Clipboard
 If auto-copy is on (it is by default), the extension tries to copy the room address to your clipboard after sending. The copy may not succeed.
 
+## Notices on YouTube
+The extension shows small notices inside YouTube pages (for example after you send a video or when a room is synced). They never include the room key or the room address. The "Go to Room" button in a notice does not hold the address either: the extension looks up your saved room when you click it.
+
 ## Deleting your data
 - **Queue**: use "Clear" in the extension popup, or remove videos one by one.
 - **API key**: empty the field in the popup and save.
