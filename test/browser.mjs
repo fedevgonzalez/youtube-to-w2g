@@ -2,8 +2,9 @@
 // uses it (popup with the keyboard, Y2W buttons on live YouTube), against fake
 // W2G answers. Nothing can reach Watch2G: api.w2g.tv / w2g.tv are answered by
 // this script and, as a second lock, resolved to 127.0.0.1:9 by Chromium.
-// Run: npm run browser   (needs network; no W2G key, W2G_KEY is never read)
-// Exit codes: 0 all pass, 1 real failure, 2 inconclusive (consent / bot wall / no results).
+// Run: npm run browser   (needs network: YouTube is really loaded; no W2G key, W2G_KEY is never read)
+// Exit codes: 0 all pass, 1 real failure (e.g. video cards without Y2W buttons), 2 inconclusive
+// (consent / bot wall / not enough cards / end screen that could not be reached).
 import { chromium } from 'playwright';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -11,8 +12,15 @@ import { join, resolve } from 'node:path';
 
 const repo = process.env.Y2W_EXT_DIR || resolve(import.meta.dirname, '..'); // Y2W_EXT_DIR: another copy of the extension (to prove the test fails on a broken one)
 const SEARCH = 'https://www.youtube.com/results?search_query=lofi+music';
+const EMBED_SEARCH = 'https://www.youtube.com/results?search_query=cat+videos'; // short videos for the embedded player
 const FAKE_KEY = 'fake-key-for-tests-only';
 const FAKE_ROOM = 'fakeroom123';
+const MIN_CARDS = 5; // fewer video cards on the page: the result says nothing either way
+const MIN_BUTTONS = 6; // the steps below click one button each
+// A page of our own with a YouTube player in an iframe: where the extension adds its end screen buttons
+const EMBED_HOST = 'https://y2w-embed.test/';
+const WATCH_URL = (id) => `https://www.youtube.com/watch?v=${id}`;
+const videoId = (s) => s?.match(/[?&]v=([\w-]{11})|\/(?:vi|shorts|embed|live)\/([\w-]{11})/)?.slice(1).find(Boolean) || null;
 
 const rows = [];
 const check = (name, ok, detail) => rows.push({ case: name, result: ok ? 'PASS' : 'FAIL', detail });
@@ -29,18 +37,18 @@ const apiRoute = async (route) => {
   return route.fulfill({ json: { ok: true } });
 };
 
-// Records every notification the page shows, with the text the person reads
+// Records every notification the page shows (YouTube page or embedded player), with the text the person reads
 const recordNotifications = () => {
   window.__y2wNotifs = [];
   const seen = new WeakSet(); // the manager appends, removes and re-appends each notice to measure it
   new MutationObserver((muts) => {
     for (const m of muts) for (const n of m.addedNodes) {
-      if (n instanceof Element && n.classList.contains('w2g-notification') && !seen.has(n)) {
+      if (n instanceof Element && n.matches('.w2g-notification, .w2g-embed-notification') && !seen.has(n)) {
         seen.add(n);
-        window.__y2wNotifs.push(n.querySelector('.w2g-notification-message')?.textContent || '');
+        window.__y2wNotifs.push(n.querySelector('.w2g-notification-message')?.textContent || n.textContent || '');
       }
     }
-  }).observe(document.body, { childList: true });
+  }).observe(document.body, { childList: true, subtree: true });
 };
 const notifs = (page) => page.evaluate(() => window.__y2wNotifs);
 const waitNotifs = async (page, n, timeout = 8000) => {
@@ -73,6 +81,8 @@ try {
   await ctx.route('https://api.w2g.tv/**', apiRoute);
   const w2gPages = { hits: 0 };
   await ctx.route('https://w2g.tv/**', (route) => { w2gPages.hits++; return route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>fake w2g</title>' }); });
+  const embeds = { id: null };
+  await ctx.route(EMBED_HOST + '**', (route) => route.fulfill({ contentType: 'text/html', body: `<!doctype html><title>video site</title><body style="margin:0"><iframe width="1280" height="720" src="https://www.youtube.com/embed/${embeds.id}?autoplay=1" allow="autoplay" style="border:0"></iframe>` }));
 
   const [sw] = ctx.serviceWorkers().length ? ctx.serviceWorkers() : [await ctx.waitForEvent('serviceworker')];
   const popupUrl = `chrome-extension://${new URL(sw.url()).host}/popup.html`;
@@ -110,9 +120,18 @@ try {
   try { await yt.waitForSelector('.w2g-thumbnail-button', { timeout: 20000 }); } catch { /* reported below */ }
   await yt.waitForTimeout(3000);
   await yt.evaluate(recordNotifications);
-  const blocked = await yt.evaluate(() => /consent\.|\/sorry\//.test(location.href) || /not a bot|unusual traffic/i.test(document.body?.innerText || '') || !document.querySelector('a[href*="/watch?v="]'));
-  if (blocked || (await yt.locator('.w2g-thumbnail-button').count()) < 5) {
-    inconclusive = 'YouTube: consent page, bot wall or not enough thumbnails';
+  const pageState = await yt.evaluate(() => ({
+    wall: /consent\.|\/sorry\//.test(location.href) || /not a bot|unusual traffic/i.test(document.body?.innerText || ''),
+    cards: document.querySelectorAll('a[href*="/watch?v="]').length,
+  }));
+  const buttonCount = await yt.locator('.w2g-thumbnail-button').count();
+  if (pageState.wall) {
+    inconclusive = 'YouTube: consent page or bot wall';
+  } else if (pageState.cards < MIN_CARDS) {
+    inconclusive = `YouTube: not enough video cards (${pageState.cards})`;
+  } else if (buttonCount < MIN_BUTTONS) {
+    // Normal results without buttons is what this test exists to catch
+    check('YouTube: video cards get the Y2W buttons', false, `${buttonCount} buttons on ${pageState.cards} cards url=${yt.url()}`);
   } else {
     const buttons = yt.locator('.w2g-thumbnail-button');
     const cdp = await ctx.newCDPSession(yt);
@@ -122,17 +141,32 @@ try {
       const { targetInfos } = await cdp.send('Target.getTargets');
       return targetInfos.some(t => t.url === popupUrl) || ctx.pages().some(p => p.url() === popupUrl);
     };
-    // What the person reads on the card: its visible title
+    // What the person reads on the card: its visible title, and the video it links to
     const cardTitle = (i) => yt.evaluate((i) => {
       const host = document.querySelectorAll('.w2g-thumbnail-button')[i].closest('a');
       const card = host.closest('#dismissible') || host.parentElement;
       return (card.querySelector('#video-title, h3')?.textContent || '').trim();
     }, i);
+    const cardUrl = async (i) => new URL(await yt.evaluate((i) => document.querySelectorAll('.w2g-thumbnail-button')[i].closest('a').getAttribute('href'), i), 'https://www.youtube.com').href.split('&')[0];
+    // Clicks a thumbnail button like a person would: scrolled into view; a card YouTube keeps hidden
+    // (zero size, not on screen) is skipped for the next visible one. Returns the index clicked.
+    const clickCard = async (i) => {
+      for (; i < buttonCount; i++) {
+        const b = buttons.nth(i);
+        if (!(await b.isVisible().catch(() => false))) continue;
+        await b.scrollIntoViewIfNeeded().catch(() => {});
+        const clicked = await b.click({ force: true, timeout: 5000 }).then(() => true).catch(() => false);
+        if (!clicked) await b.evaluate((el) => el.click()).catch(() => {});
+        return i;
+      }
+      await buttons.nth(0).evaluate((el) => el.click()).catch(() => {});
+      return 0;
+    };
 
     // 2. No key: click a thumbnail button
     {
       const before = (await notifs(yt)).length;
-      await buttons.nth(0).click({ force: true });
+      await clickCard(0);
       const got = (await waitNotifs(yt, before + 1)).slice(before);
       const asked = got.some(t => t.includes('Please configure your W2G API key'));
       await yt.waitForTimeout(1500);
@@ -156,7 +190,7 @@ try {
     {
       api.mode = 'offline'; api.calls = [];
       const before = (await notifs(yt)).length;
-      await buttons.nth(1).click({ force: true });
+      await clickCard(1);
       const got = (await waitNotifs(yt, before + 1)).slice(before);
       await yt.waitForTimeout(6000);
       check('4 no network: exactly one notice', (await notifs(yt)).length === before + 1, got.join(' | '));
@@ -168,7 +202,7 @@ try {
     {
       api.mode = '403'; api.calls = [];
       const before = (await notifs(yt)).length;
-      await buttons.nth(2).click({ force: true });
+      await clickCard(2);
       const got = (await waitNotifs(yt, before + 1)).slice(before);
       await yt.waitForTimeout(6000);
       check('4 rejected key: exactly one notice', (await notifs(yt)).length === before + 1, got.join(' | '));
@@ -185,11 +219,13 @@ try {
     {
       const before = (await notifs(yt)).length;
       const newPage = ctx.waitForEvent('page', { timeout: 8000 }).catch(() => null); // armed before the click
-      await buttons.nth(3).click({ force: true });
+      const createdCard = await clickCard(3);
       const got = (await waitNotifs(yt, before + 1)).slice(before);
       check('3 no room: says a new room was created', got.some(t => /New W2G room created/.test(t)), got.join(' | '));
       const create = api.calls.find(c => c.url.endsWith('/rooms/create.json'));
-      check('3 no room: one create request with the key and the video', api.calls.filter(c => c.url.endsWith('/rooms/create.json')).length === 1 && create?.body?.w2g_api_key === FAKE_KEY && /^https:\/\/www\.youtube\.com\/watch\?v=[\w-]{11}$/.test(create?.body?.share), JSON.stringify(create?.body));
+      check('3 no room: one create request with the key and a video', api.calls.filter(c => c.url.endsWith('/rooms/create.json')).length === 1 && create?.body?.w2g_api_key === FAKE_KEY && /^https:\/\/www\.youtube\.com\/watch\?v=[\w-]{11}$/.test(create?.body?.share), JSON.stringify(create?.body));
+      const clickedVideo = await cardUrl(createdCard);
+      check('3 no room: the room is created with the clicked thumbnail\'s video', create?.body?.share === clickedVideo, `created=${create?.body?.share} clicked=${clickedVideo}`);
       // A new tab announces itself as about:blank first; wait for its URL to commit
       const roomTab = await newPage;
       await roomTab?.waitForLoadState('domcontentloaded').catch(() => {});
@@ -206,19 +242,28 @@ try {
       await page.close();
     }
 
-    // 3. With room: sends the video with the page's title and URL
+    // 3. With room: sends the video with the page's title and URL (a card with a real title: emoji-only
+    // titles are reported by the extension as "YouTube Video")
+    const roomCard = await (async () => {
+      for (let i = 4; i < Math.min(buttonCount, 20); i++) {
+        const t = await cardTitle(i);
+        if (t.length >= 5 && t.includes(' ')) return i;
+      }
+      return 4;
+    })();
     {
       const before = (await notifs(yt)).length;
       api.calls = [];
-      await buttons.nth(4).click({ force: true });
+      const sentCard = await clickCard(roomCard);
       const got = (await waitNotifs(yt, before + 1)).slice(before);
       check('3 room: says the video was added', got.some(t => /^Video added to (W2G )?playlist!$/.test(t)), got.join(' | '));
       const call = api.calls[0];
-      const href = await yt.evaluate(() => document.querySelectorAll('.w2g-thumbnail-button')[4].closest('a').getAttribute('href'));
-      const expectedUrl = new URL(href, 'https://www.youtube.com').href.split('&')[0];
-      const title = await cardTitle(4);
+      const href = await yt.evaluate((i) => document.querySelectorAll('.w2g-thumbnail-button')[i].closest('a').getAttribute('href'), sentCard);
+      // the extension sends a short as its watch page: same video, same address
+      const expectedUrl = WATCH_URL(videoId(href));
+      const title = await cardTitle(sentCard);
       check('3 room: sent to the saved room', call?.url.includes(`/rooms/${FAKE_ROOM}/playlists/current/playlist_items/sync_update`), call?.url);
-      check('3 room: item URL is the thumbnail video', call?.body?.add_items?.[0]?.url === expectedUrl, `sent=${call?.body?.add_items?.[0]?.url} expected=${expectedUrl}`);
+      check('3 room: item URL is the thumbnail video', call?.body?.add_items?.[0]?.url === expectedUrl, `sent=${call?.body?.add_items?.[0]?.url} expected=${expectedUrl} card=${href}`);
       check('3 room: item title is the title on the page', !!title && call?.body?.add_items?.[0]?.title === title, `sent=${call?.body?.add_items?.[0]?.title} page=${title}`);
       note('3 room: other notices on the page', 'INFO', got.filter(t => !/Video added/.test(t)).join(' | '));
     }
@@ -252,7 +297,7 @@ try {
       }
       const workersBefore = await swCount();
       api.calls = [];
-      await buttons.nth(5).click({ force: true });
+      await clickCard(5);
       const got = (await waitNotifs(yt, total + 1)).slice(total);
       await yt.waitForTimeout(1500);
       const workersAfter = await swCount();
@@ -265,8 +310,9 @@ try {
     // 6. Title on a video page
     {
       const href = await yt.evaluate(() => document.querySelector('a[href^="/watch?v="]').getAttribute('href'));
+      const videoUrl = new URL(href, 'https://www.youtube.com').href.split('&')[0];
       const page = await ctx.newPage();
-      await page.goto(new URL(href, 'https://www.youtube.com').href, { waitUntil: 'domcontentloaded' });
+      await page.goto(videoUrl, { waitUntil: 'domcontentloaded' });
       await page.evaluate(recordNotifications);
       try { await page.waitForSelector('#w2g-send-button', { timeout: 15000 }); } catch { /* reported below */ }
       await page.waitForTimeout(3000);
@@ -289,44 +335,87 @@ try {
       check('6 video page: a second send does not repeat the auto-copy notice (once per tab)', got2.some(t => /Video added/.test(t)) && copiesOnPage === 1, `second=${JSON.stringify(got2)} autoCopyNotices=${copiesOnPage}`);
       const item = api.calls[0]?.body?.add_items?.[0];
       check('6 video page: player button sends the video', !!item && got.some(t => /Video added/.test(t)), got.join(' | '));
-      check('6 video page: title matches YouTube', !!item && (item.title === pageTitles.h1 || item.title === pageTitles.tab) && item.url === new URL(href, 'https://www.youtube.com').href.split('&')[0], `sent=${item?.title} | h1=${pageTitles.h1} | tab=${pageTitles.tab} | url=${item?.url}`);
-
-      // 7. Endscreen: only reachable if the video really plays to the end here (no fake page)
-      const end = await page.evaluate(() => new Promise((resolve) => {
-        const state = (why) => {
-          const v = document.querySelector('video');
-          resolve({ why, ended: v.ended, t: v.currentTime, dur: v.duration, endscreen: !!document.querySelector('.ytp-endscreen-content'), endscreenVisible: !!document.querySelector('.ytp-endscreen-content') && getComputedStyle(document.querySelector('.ytp-endscreen-content')).display !== 'none', buttons: document.querySelectorAll('.w2g-endscreen-button').length });
-        };
-        const v = document.querySelector('video');
-        if (!v) return state('no <video>');
-        v.muted = true;
-        v.play().catch(e => state(`play() refused: ${e.message}`));
-        const t0 = Date.now();
-        const trace = [];
-        const timer = setInterval(() => {
-          const v = document.querySelector('video');
-          if (!v) { clearInterval(timer); return state('video element gone'); }
-          trace.push(`${Math.round(v.currentTime)}/${Math.round(v.duration) || '?'}`);
-          if (v.ended) { clearInterval(timer); setTimeout(() => state('reached the end'), 2500); return; }
-          // a pre-roll ad plays first (short duration): jump near the end of the real video only
-          if (v.duration > 30 && !(v.currentTime > v.duration - 8)) v.currentTime = v.duration - 4;
-          if (Date.now() - t0 > 60000) { clearInterval(timer); state('gave up after 60 s'); }
-        }, 1000);
-        window.__y2wEndTrace = trace;
-      }));
-      if (!end.ended) note('7 endscreen', 'INCONCLUSIVE', `${end.why}: ${JSON.stringify(end)} player=${(await page.evaluate(() => window.__y2wEndTrace || [])).join(' ')} url=${page.url()}`);
-      else {
-        const clicked = end.buttons > 0;
-        let sent7 = null;
-        if (clicked) {
-          api.calls = [];
-          await page.locator('.w2g-endscreen-button').first().click({ force: true, timeout: 5000 }).catch(e => { sent7 = `click failed: ${e.message.split('\n')[0]}`; });
-          await page.waitForTimeout(3000);
-          sent7 = api.calls.map(c => c.body?.add_items?.[0]?.url).join(',');
-        }
-        note('7 endscreen', 'INFO', `${JSON.stringify(end)} y2gButtonClicked=${clicked} sent=${sent7}`);
-      }
+      check('6 video page: title matches YouTube', !!item && (item.title === pageTitles.h1 || item.title === pageTitles.tab) && item.url === videoUrl, `sent=${item?.title} | h1=${pageTitles.h1} | tab=${pageTitles.tab} | url=${item?.url}`);
       await page.close();
+
+      // 7. End screen: the extension adds these buttons only inside an embedded player (video site with a
+      // YouTube iframe). Only conclusive if the video really plays to its end there (no fake page).
+      // The cards here are hour-long mixes: for the embedded player take short videos from another search
+      // and play them to the end at high speed, without seeking (a seek outside what the player has
+      // buffered never loads here). Some videos can't be embedded either: try several, the first that
+      // reaches its end is the one measured (one longer than MAX_EMBED_SECONDS is dropped at once)
+      const MAX_EMBED_SECONDS = 120;
+      const shorts = await ctx.newPage();
+      await shorts.goto(EMBED_SEARCH, { waitUntil: 'domcontentloaded' });
+      await shorts.waitForTimeout(4000);
+      const candidateIds = [...new Set([
+        ...await shorts.evaluate(() => [...document.querySelectorAll('a[href*="/shorts/"]')].map(a => a.getAttribute('href'))),
+        ...await shorts.evaluate(() => [...document.querySelectorAll('a[href*="/watch?v="]')].map(a => a.getAttribute('href'))),
+      ].map(videoId).filter(Boolean))].slice(0, 12);
+      await shorts.close();
+      const attempts = [];
+      let reached = null;
+      for (const id of candidateIds) {
+        embeds.id = id;
+        const site = await ctx.newPage();
+        await site.goto(EMBED_HOST, { waitUntil: 'domcontentloaded' });
+        await site.waitForTimeout(2000);
+        const frame = site.frames().find(f => /youtube\.com\/embed\//.test(f.url()));
+        let end = { why: 'no embedded YouTube player loaded' };
+        if (frame) {
+          await frame.waitForFunction(() => { const v = document.querySelector('video'); return v && v.readyState >= 1; }, null, { timeout: 20000 }).catch(() => {});
+          end = await frame.evaluate((max) => new Promise((resolve) => {
+            const state = (why) => {
+              const v = document.querySelector('video'); // may be gone by then
+              resolve({ why, ended: !!v && v.ended, t: v ? Math.round(v.currentTime) : null, dur: v && isFinite(v.duration) ? Math.round(v.duration) : null, endMode: !!document.querySelector('.html5-video-player.ended-mode'), endscreen: document.querySelectorAll('.ytp-videowall-still, .ytp-endscreen-element, .ytp-ce-element').length, buttons: document.querySelectorAll('.w2g-endscreen-button').length });
+            };
+            const v = document.querySelector('video');
+            if (!v) return state('no <video>');
+            v.muted = true;
+            v.playbackRate = 16;
+            v.play().catch(e => state(`play() refused: ${e.message}`));
+            const t0 = Date.now();
+            const timer = setInterval(() => {
+              const v = document.querySelector('video');
+              if (!v) { clearInterval(timer); return state('video element gone'); }
+              if (v.duration > max) { clearInterval(timer); return state(`too long: ${Math.round(v.duration)} s`); }
+              // the buttons are added a moment after the end screen appears
+              if (v.ended || document.querySelector('.html5-video-player.ended-mode')) { clearInterval(timer); setTimeout(() => state('reached the end'), 4000); return; }
+              if (v.paused) v.play().catch(() => {}); // a paused player never reaches the end
+              if (Date.now() - t0 > 45000) { clearInterval(timer); state('gave up after 45 s'); }
+            }, 500);
+          }), MAX_EMBED_SECONDS).catch(e => ({ why: `evaluate threw: ${e.message.split('\n')[0]}` }));
+        }
+        const where = `${JSON.stringify(end)} frame=${frame?.url() || 'none'}`;
+        if (end.ended) { reached = { site, frame, end, where }; break; }
+        attempts.push(`${id}: ${end.why} (${where})`);
+        await site.close();
+      }
+      if (!reached) {
+        note('7 endscreen', 'INCONCLUSIVE', attempts.join(' || ') || 'no video to try');
+      } else {
+        const { site, frame, end, where } = reached;
+        if (end.buttons === 0) {
+          note('7 endscreen', 'INCONCLUSIVE', `the video ended but this Chromium shows no end screen to add buttons to: ${where}`);
+        } else {
+          // the end screen was reached and has buttons: a click that sends nothing is a real failure
+          const wanted = await frame.evaluate(() => {
+            const b = document.querySelector('.w2g-endscreen-button');
+            const still = b.closest('.ytp-videowall-still, .ytp-ce-video, .ytp-ce-element, .ytp-endscreen-element') || b.parentElement;
+            return still.getAttribute('data-video-id') || still.querySelector('a[href]')?.getAttribute('href') || still.querySelector('img')?.getAttribute('src') || '';
+          });
+          const expected = WATCH_URL(videoId(wanted));
+          const endBtn = frame.locator('.w2g-endscreen-button').first();
+          const visible = await endBtn.isVisible().catch(() => false);
+          api.calls = [];
+          const clickError = await endBtn.click({ force: true, timeout: 5000 }).then(() => '').catch(e => e.message.split('\n')[0]);
+          for (let i = 0; i < 20 && !api.calls.some(c => c.body?.add_items); i++) await site.waitForTimeout(500);
+          const sent = api.calls.map(c => c.body?.add_items?.[0]?.url).join(',');
+          const sentOk = !!sent && (!expected || sent === expected);
+          check('7 endscreen: the end screen button sends that video', visible && sentOk, `sent=${sent} expected=${expected || 'unknown'} visible=${visible} click=${clickError || 'ok'} ${where}`);
+        }
+        await site.close();
+      }
     }
   }
 } catch (e) {
@@ -339,7 +428,7 @@ try {
 
 console.table(rows);
 const failed = rows.filter(r => r.result === 'FAIL');
-// Any inconclusive case (YouTube wall, or a step that could not really be reached) is exit 2
+// Any inconclusive case (YouTube wall, or an end screen that could not really be reached) is exit 2
 const notConclusive = rows.filter(r => r.result === 'INCONCLUSIVE');
 if (inconclusive) notConclusive.unshift({ case: 'YouTube', detail: inconclusive });
 if (failed.length) {

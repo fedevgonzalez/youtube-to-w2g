@@ -141,12 +141,12 @@ youtube-to-w2g/
 ```bash
 npm install       # once, installs the test tooling (playwright)
 npm run smoke     # YouTube still gets the Y2W buttons; no click, no W2G call
-npm run browser   # the extension used for real in Chromium, with Watch2Gether faked (nothing leaves your machine)
-npm run api       # background.js against fake answers, no network
+npm run browser   # loads YouTube for real and uses the extension in Chromium; Watch2Gether is faked, so nothing reaches it and no key is used
+npm run api       # background.js against fake answers, no network. With W2G_KEY set, the happy paths use the real W2G API and create temporary rooms on that account
 npm run zip       # the store package, built the same way every time
 ```
 
-The browser tests need network access to YouTube. If YouTube shows a consent page or a bot check, they stop with exit code 2 (not conclusive) instead of pretending nothing is wrong.
+The browser tests need network access to YouTube and load it. If YouTube shows a consent page or a bot check, or there are too few video cards, they stop with exit code 2 (not conclusive) instead of pretending nothing is wrong. The same code is used when the end screen of the embedded player could not be reached; video cards that get no Y2W button are a failure (exit code 1).
 
 ## 🔧 Troubleshooting
 
