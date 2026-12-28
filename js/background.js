@@ -153,7 +153,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       .catch(error => sendResponse({ valid: false, error: error.message }));
     return true;
   } else if (request.action === 'openPopup') {
-    openSettings()
+    openSettings(sender.tab?.id)
       .then(() => sendResponse({ success: true }))
       .catch(error => sendResponse({ success: false, error: error.message }));
     return true;
@@ -172,13 +172,14 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
 
 /**
  * Opens the settings popup. openPopup() needs Chrome 127+ and can reject (e.g.
- * no focused window); the same page then opens in a tab.
+ * no focused window); the person is then told to open it from the toolbar. Not
+ * opened as a tab: a lingering form could save a stale room over an auto-sync.
  */
-async function openSettings() {
+async function openSettings(tabId) {
   try {
     await chrome.action.openPopup();
   } catch (e) {
-    await chrome.tabs.create({ url: chrome.runtime.getURL('popup.html') });
+    await showNotification('Click the Y2W icon in your browser toolbar to finish setting it up.', 'info', null, tabId);
   }
 }
 
@@ -869,15 +870,16 @@ async function copyToClipboard(text) {
  * @param {string} message - The notification message
  * @param {string} type - The notification type ('success', 'error', 'info')
  * @param {string|null} roomUrl - Optional room URL for "Go to Room" button
+ * @param {number} [tabId] - Tab to notify; defaults to the active YouTube tab
  * @returns {Promise<void>}
  */
-async function showNotification(message, type = 'info', roomUrl = null) {
+async function showNotification(message, type = 'info', roomUrl = null, tabId) {
   try {
-    // Find active YouTube tabs
-    const tabs = await chrome.tabs.query({ url: '*://*.youtube.com/*', active: true });
+    // The given tab, else the active YouTube tabs
+    const tabs = tabId ? [{ id: tabId }] : await chrome.tabs.query({ url: '*://*.youtube.com/*', active: true });
 
     if (tabs.length > 0) {
-      // Send notification to first active YouTube tab
+      // Send notification to the first of them
       chrome.tabs.sendMessage(tabs[0].id, {
         action: 'showNotification',
         message: message,

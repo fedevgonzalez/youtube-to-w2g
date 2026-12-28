@@ -39,12 +39,12 @@ function browser({ openPopup, autoCopy = true } = {}) {
     let onMessage;
     const chrome = {
       storage,
-      runtime: { onMessage: { addListener: (f) => (onMessage = f) }, onInstalled: event, getURL: (p) => `chrome-extension://id/${p}` },
+      runtime: { onMessage: { addListener: (f) => (onMessage = f) }, onInstalled: event },
       tabs: {
         onUpdated: event,
         onRemoved: event,
         query: async () => [{ id: 1, url: video.videoUrl }],
-        sendMessage: async (id, m) => { notes.push(m.message); },
+        sendMessage: async (id, m) => { notes.push([id, m.message]); },
         create: async (o) => { tabsOpened.push(o.url); },
       },
       scripting: { executeScript: async ({ args }) => { copies.push(args[0]); } },
@@ -59,12 +59,12 @@ function browser({ openPopup, autoCopy = true } = {}) {
     });
     return (request, tabId = 1) => new Promise((resolve) => onMessage(request, { tab: { id: tabId } }, resolve));
   };
-  const autoCopyNotes = () => notes.filter((n) => n.startsWith('Auto-copy')).length;
+  const autoCopyNotes = () => notes.filter(([, m]) => m.startsWith('Auto-copy')).length;
   return { boot, notes, copies, tabsOpened, autoCopyNotes };
 }
 
 test('el aviso de auto-copy sale una vez por pestana aunque el service worker se reinicie', async () => {
-  const { boot, copies, autoCopyNotes } = browser();
+  const { boot, copies, notes, autoCopyNotes } = browser();
 
   assert.equal((await boot()(video)).success, true);
   assert.equal(autoCopyNotes(), 1);
@@ -76,6 +76,7 @@ test('el aviso de auto-copy sale una vez por pestana aunque el service worker se
 
   await Promise.all([restarted(video, 2), restarted(video, 2)]);
   assert.equal(autoCopyNotes(), 2, 'otra pestana avisa una sola vez, aun con dos envios juntos');
+  assert.deepEqual(notes.map(([id]) => id), [1, 1], 'va a la pestana de YouTube activa, como antes');
 });
 
 test('con auto-copy apagado no copia ni avisa', async () => {
@@ -84,15 +85,16 @@ test('con auto-copy apagado no copia ni avisa', async () => {
   assert.deepEqual([copies, notes], [[], []]);
 });
 
-const settingsTab = 'chrome-extension://id/popup.html';
+const hint = [7, 'Click the Y2W icon in your browser toolbar to finish setting it up.'];
 for (const [name, openPopup, expected] of [
-  ['abre el popup sin pestanas de mas', async () => {}, []],
-  ['rechazado: abre los ajustes en una pestana', async () => { throw new Error('Could not find an active browser window.'); }, [settingsTab]],
-  ['inexistente (Chrome < 127): abre los ajustes en una pestana', undefined, [settingsTab]],
+  ['abre el popup sin avisos de mas', async () => {}, []],
+  ['rechazado: avisa en la pestana desde la que se intento', async () => { throw new Error('Could not find an active browser window.'); }, [hint]],
+  ['inexistente (Chrome < 127): avisa en la pestana desde la que se intento', undefined, [hint]],
 ]) {
   test(`openPopup ${name}`, async () => {
-    const { boot, tabsOpened } = browser({ openPopup });
-    assert.equal((await boot()({ action: 'openPopup' })).success, true);
-    assert.deepEqual(tabsOpened, expected);
+    const { boot, notes, tabsOpened } = browser({ openPopup });
+    assert.equal((await boot()({ action: 'openPopup' }, 7)).success, true);
+    assert.deepEqual(notes, expected);
+    assert.deepEqual(tabsOpened, [], 'una pestana con los ajustes podria guardar una sala vieja');
   });
 }
