@@ -136,6 +136,18 @@ youtube-to-w2g/
 2. Reload the extension in `chrome://extensions/`
 3. Refresh YouTube to test changes
 
+### Tests
+
+```bash
+npm install       # once, installs the test tooling (playwright)
+npm run smoke     # YouTube still gets the Y2W buttons; no click, no W2G call
+npm run browser   # the extension used for real in Chromium, with Watch2Gether faked (nothing leaves your machine)
+npm run api       # background.js against fake answers, no network
+npm run zip       # the store package, built the same way every time
+```
+
+The browser tests need network access to YouTube. If YouTube shows a consent page or a bot check, they stop with exit code 2 (not conclusive) instead of pretending nothing is wrong.
+
 ## 🔧 Troubleshooting
 
 ### Common Issues (aka "Halp, it's broken!")

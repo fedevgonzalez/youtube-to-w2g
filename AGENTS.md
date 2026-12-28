@@ -32,6 +32,7 @@ youtube-to-w2g/
 │   └── popup.js       # Popup interface logic
 ├── test/
 │   ├── smoke.mjs      # Loads the real extension on YouTube; fails if thumbnail buttons stop appearing
+│   ├── browser.mjs    # Uses the real extension (popup with the keyboard, Y2W buttons) against fake W2G answers
 │   └── api-e2e.mjs    # background.js e2e (offline fake fetch; W2G_KEY=... for the real API)
 ├── package.json       # Only for the test tooling (playwright devDependency)
 ├── manifest.json      # Chrome extension manifest (V3)
@@ -60,8 +61,12 @@ To load the extension in Chrome:
 ```bash
 npm install            # once, installs playwright for the tests
 npm run smoke          # needs network + a free Chromium (~1 GB RAM); never clicks, never calls the W2G API
+npm run browser        # needs network + ~4 GB free RAM, ~4 min; uses the extension for real, W2G is faked
 npm run api            # offline; W2G_KEY=<key> npm run api creates real temporary rooms
+npm run zip            # y2w-extension.zip from the committed files only (same bytes on every run)
 ```
+
+`npm run browser` answers `api.w2g.tv` and `w2g.tv` itself and, as a second lock, resolves both to `127.0.0.1:9`, so nothing reaches Watch2G and no key is used. Exit codes: 0 all passed, 1 something broke, 2 not conclusive (YouTube consent or bot wall, or the player's end screen could not be reached). To prove it still catches a regression, point `Y2W_EXT_DIR` at a broken copy of the extension: the run must exit 1.
 
 YouTube markup changes often. Thumbnail discovery in `js/content.js` is structural (links to /watch?v= or /shorts/ that wrap a thumbnail) rather than class-based; every YouTube selector lives in `js/selectors.js` (`YT_SELECTORS`), so that is the only file to touch when one changes. When buttons vanish, run the smoke test before touching selectors.
 

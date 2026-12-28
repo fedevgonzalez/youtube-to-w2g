@@ -184,19 +184,19 @@ try {
     await saveKeyWithKeyboard('1 popup (resaved after 403)');
     {
       const before = (await notifs(yt)).length;
+      const newPage = ctx.waitForEvent('page', { timeout: 8000 }).catch(() => null); // armed before the click
       await buttons.nth(3).click({ force: true });
       const got = (await waitNotifs(yt, before + 1)).slice(before);
       check('3 no room: says a new room was created', got.some(t => /New W2G room created/.test(t)), got.join(' | '));
       const create = api.calls.find(c => c.url.endsWith('/rooms/create.json'));
       check('3 no room: one create request with the key and the video', api.calls.filter(c => c.url.endsWith('/rooms/create.json')).length === 1 && create?.body?.w2g_api_key === FAKE_KEY && /^https:\/\/www\.youtube\.com\/watch\?v=[\w-]{11}$/.test(create?.body?.share), JSON.stringify(create?.body));
       // A new tab announces itself as about:blank first; wait for its URL to commit
-      const newPage = ctx.waitForEvent('page', { timeout: 8000 }).catch(() => null);
       const roomTab = await newPage;
       await roomTab?.waitForLoadState('domcontentloaded').catch(() => {});
       const roomUrl = roomTab ? await roomTab.evaluate(() => location.href).catch(() => '') : '';
       // an error page still remembers the address it tried: the tab is what the person gets
-      const tried = (await cdp.send('Target.getTargets')).targetInfos.filter(t => t.type === 'page' && /w2g\.tv/.test(t.url)).map(t => t.url);
-      check('3 no room: opens the new room', (roomUrl.includes('w2g.tv') || tried.some(u => u.includes(FAKE_ROOM))) && (roomUrl.includes(FAKE_ROOM) || tried.some(u => u.includes(FAKE_ROOM))), `page=${roomUrl || 'none'} tabTargets=${tried.join(',') || 'none'} fakeRouteHits=${w2gPages.hits}`);
+      const opened = [roomUrl, ...(await cdp.send('Target.getTargets')).targetInfos.filter(t => t.type === 'page').map(t => t.url)];
+      check('3 no room: opens the new room', opened.some(u => u.includes('w2g.tv') && u.includes(FAKE_ROOM)), `tabUrls=${opened.join(' , ') || 'none'} fakeRouteHits=${w2gPages.hits}`);
       await roomTab?.close();
       for (const p of ctx.pages().filter(p => p.url().includes('w2g.tv') || p.url().includes('chromewebdata'))) await p.close();
       await yt.bringToFront();
