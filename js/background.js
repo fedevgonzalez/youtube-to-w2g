@@ -153,8 +153,10 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       .catch(error => sendResponse({ valid: false, error: error.message }));
     return true;
   } else if (request.action === 'openPopup') {
-    chrome.action.openPopup();
-    sendResponse({ success: true });
+    openSettings()
+      .then(() => sendResponse({ success: true }))
+      .catch(error => sendResponse({ success: false, error: error.message }));
+    return true;
   } else if (request.action === 'goToRoom') {
     handleGoToRoom(request.roomUrl)
       .then(result => sendResponse(result))
@@ -167,6 +169,18 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     return true;
   }
 });
+
+/**
+ * Opens the settings popup. openPopup() needs Chrome 127+ and can reject (e.g.
+ * no focused window); the same page then opens in a tab.
+ */
+async function openSettings() {
+  try {
+    await chrome.action.openPopup();
+  } catch (e) {
+    await chrome.tabs.create({ url: chrome.runtime.getURL('popup.html') });
+  }
+}
 
 /**
  * Handles streamkey found by W2G content script

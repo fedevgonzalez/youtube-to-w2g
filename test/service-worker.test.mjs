@@ -83,3 +83,16 @@ test('con auto-copy apagado no copia ni avisa', async () => {
   assert.equal((await boot()(video)).success, true);
   assert.deepEqual([copies, notes], [[], []]);
 });
+
+const settingsTab = 'chrome-extension://id/popup.html';
+for (const [name, openPopup, expected] of [
+  ['abre el popup sin pestanas de mas', async () => {}, []],
+  ['rechazado: abre los ajustes en una pestana', async () => { throw new Error('Could not find an active browser window.'); }, [settingsTab]],
+  ['inexistente (Chrome < 127): abre los ajustes en una pestana', undefined, [settingsTab]],
+]) {
+  test(`openPopup ${name}`, async () => {
+    const { boot, tabsOpened } = browser({ openPopup });
+    assert.equal((await boot()({ action: 'openPopup' })).success, true);
+    assert.deepEqual(tabsOpened, expected);
+  });
+}
