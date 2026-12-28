@@ -380,6 +380,36 @@ await test('badge flashes on menu/command success and failure, then restores cou
   await fireTimers(); assert.equal(badge.text, '2');
 });
 
+// Everything the extension shows inside a YouTube page: no room key, no room link
+const pageNotes = async () => (await sleep(), notes.slice());
+const assertNoRoomData = (n) => {
+  const roomKey = sync.data.roomKey;
+  for (const m of n) {
+    const all = JSON.stringify(m);
+    assert.ok(!all.includes(roomKey), `notice carries the room key: ${all}`);
+    assert.ok(!/w2g\.tv|\?r=|access_key/i.test(m.message), `notice carries a room link: ${m.message}`);
+  }
+};
+
+await test('notices to the page carry no room key or room link (auto-sync, send, menu, shortcut)', async () => {
+  await reset({ createNewRoom: true });
+  forceFake = true;
+  await send({ action: 'streamkeyFound', streamkey: 'secretroom123', accessKey: 'ak1', source: 'test' });
+  let n = await pageNotes();
+  assert.equal(n.length, 1); assert.equal(n[0].type, 'success'); assert.match(n[0].message, /synced/);
+  assertNoRoomData(n);
+  await send({ action: 'sendToW2G', videoUrl: V('aaaaaaaaaaa'), videoTitle: 't' });
+  await listeners.command('send-video', ytTab);
+  await listeners.menuClick({ menuItemId: 'send-link', linkUrl: V('ccccccccccc') }, ytTab);
+  n = await pageNotes();
+  assert.ok(n.length >= 3); assert.ok(n.every((m) => m.type === 'success'));
+  assertNoRoomData(n);
+  // "Go to Room" still opens the room, asking the service worker for it
+  tabsOpened.length = 0;
+  const g = await send({ action: 'goToRoom' });
+  assert.equal(g.success, true); eq(tabsOpened, [`https://w2g.tv/?r=${sync.data.roomKey}`]);
+});
+
 // ---- report ---------------------------------------------------------------
 let failed = 0;
 for (const [name, ok, e] of results) {
