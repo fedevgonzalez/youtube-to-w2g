@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- `npm run zip` builds the store package (`y2w-extension.zip`, ~200 KB) from the committed files only, with the same bytes on every run; promotional images stay out
+- `npm run zip` builds the store package (`y2w-extension.zip`, ~41 KB) from the committed files only, with the same bytes on every run; promotional images stay out
 
 ### Changed
 - All YouTube selectors now live in one module (`js/selectors.js`), grouped by place and in fallback order, so a YouTube markup change is a one-line fix. No behavior change
