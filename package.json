@@ -5,6 +5,7 @@
   },
   "scripts": {
     "smoke": "node test/smoke.mjs",
+    "browser": "node test/browser.mjs",
     "api": "node test/api-e2e.mjs",
     "zip": "git archive --format=zip -o y2w-extension.zip HEAD manifest.json popup.html css js assets/icons LICENSE"
   },
