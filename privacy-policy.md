@@ -1,43 +1,69 @@
 # Privacy Policy for Y2W - YouTube to Watch2Gether
 
-**Last updated: October 1, 2026**
+**Last updated: December 28, 2026**
 
 ## Overview
-Y2W (YouTube to Watch2Gether) is a Chrome extension that adds a button to YouTube videos, allowing users to send videos to their Watch2Gether room with a single click.
+Y2W (YouTube to Watch2Gether) is a Chrome extension that lets you send YouTube videos to a Watch2Gether (W2G) room. The developer of Y2W does not run a server and does not receive your data. The extension has no analytics and no ads.
 
-## Data Collection
-Y2W does **NOT** collect, store, or transmit any personal information or browsing data.
+## What the extension stores
+It uses Chrome's extension storage. The extension does not add its own encryption to stored data.
 
-## Data Usage
-The extension only:
-- Stores your Watch2Gether API credentials (API Key and Room Access Key) locally on your device using Chrome's storage API
-- Stores your settings, the last few room keys you used, and an optional queue of YouTube video links you chose to queue, locally on your device
-- Sends YouTube video URLs (and their titles) to Watch2Gether's API when you click the Y2W button, send your queue, or use the context menu or keyboard shortcut
-- These credentials never leave your device except when making authorized API calls to Watch2Gether
+### `storage.sync`
+**If you have Chrome sync turned on, Chrome may copy this data to your Google Account and to your other signed-in browsers.**
 
-## Third-Party Services
-This extension communicates exclusively with:
-- **Watch2Gether API** (api.w2g.tv) - to add videos to your W2G room
-- No other third-party services are used
-- No analytics or tracking services are implemented
+- Your W2G API key
+- Whether W2G last accepted that key, together with the last 6 characters of the key
+- Your current room key and, for that room: stream key, access key and room ID (when available), when it was saved and how it was found
+- Up to 6 recent room keys
+- Your settings
 
-## Data Storage
-- All data is stored locally on your device using Chrome's built-in storage.sync and storage.local APIs
-- No external databases or servers are used by this extension
-- You can clear stored data at any time by removing the extension
+### `storage.local`
+Kept in this browser:
 
-## Permissions Usage
-- **storage**: Used only to save your W2G credentials, settings, recent rooms and queued videos locally
-- **tabs**: Used only to read the URL and title of the active YouTube tab (for the keyboard shortcut and context menu), to find your open Watch2Gether tab, and to open the room
-- **scripting**: Used only to copy the room URL to your clipboard
-- **contextMenus**: Used only to add the "Send to Watch2Gether" and "Add to Y2W queue" right-click entries on YouTube video links and pages
-- **Host permissions**: Used only to communicate with Watch2Gether's API
+- Your video queue: up to 50 videos, each with its address, title and the time you added it
 
-## Changes to This Policy
-Any changes to this privacy policy will be reflected in the extension updates and this document.
+### `storage.session`
+Kept in memory, and cleared when the browser closes or the extension is reloaded:
+
+- The IDs of the tabs that have already shown the "Room URL copied" notice
+
+## What the extension reads
+- **YouTube pages**, including YouTube players embedded in other websites: video links and titles, to add the Y2W buttons and send the video you choose.
+- **Tab addresses**: when a page finishes loading in any tab, the extension checks whether it is a w2g.tv page. If auto-sync is on, it takes the room key from that address. It does not save or send the addresses of other websites.
+- **w2g.tv pages** whose address contains an access key: it looks for the room's stream key in the address, the page content, data the page keeps in the browser and text you copy on that page. It saves what it finds only if auto-sync is on.
+- **Quick Join** (off by default): if you turn it on, the extension clicks "Join the Room" on w2g.tv for you.
+
+## What Watch2Gether receives
+The extension sends requests to the W2G API (api.w2g.tv) when you send a video or your queue, using a button, the right-click menu or a keyboard shortcut. A request includes:
+
+- Your W2G API key
+- The room key, when adding to an existing room
+- The address of each video, and its title. When a new room is created, only the address is sent for the first video.
+
+The extension also opens rooms on w2g.tv in a browser tab, so W2G receives the room key in that address. As with any website, W2G can also see your IP address and basic browser information. W2G handles this data under its own privacy policy.
+
+## Clipboard
+If auto-copy is on (it is by default), the extension copies the room address to your clipboard after sending.
+
+## Deleting your data
+- **Queue**: use "Clear" in the extension popup, or remove videos one by one.
+- **API key**: empty the field in the popup and save.
+- **Everything in this browser**: remove the extension.
+- Copies synced to your Google Account are handled by Google. You can manage your Chrome sync data in your Google Account.
+
+## Permissions
+- `storage`: to save the data listed above.
+- `tabs`: to read tab addresses and titles (for auto-sync, the keyboard shortcuts and the right-click menu), and to find, open and focus your room's tab.
+- `scripting`: to copy the room address to your clipboard from a YouTube or w2g.tv tab.
+- `contextMenus`: to add "Send to Watch2Gether" and "Add to Y2W queue" to the right-click menu.
+- `*://*.youtube.com/*`: to add the buttons, read video links and titles, and show notices on YouTube.
+- `https://w2g.tv/*`: to find your room's tab and work with w2g.tv pages.
+- `https://api.w2g.tv/*`: to send the requests described above.
+
+The extension's page scripts run on `*://*.youtube.com/*`, `*://w2g.tv/*` and `*://*.w2g.tv/*`.
+
+## Changes to this policy
+Changes are published in this document, in the project repository.
 
 ## Contact
-If you have questions about this privacy policy, please open an issue on our [GitHub repository](https://github.com/[your-username]/youtube-to-w2g).
-
-## Compliance
-This extension complies with Chrome Web Store Developer Program Policies and does not engage in any prohibited data practices.
+Questions? Open an issue in our [GitHub repository](https://github.com/fedevgonzalez/youtube-to-w2g). Issues are public: do not include your API key or room keys.

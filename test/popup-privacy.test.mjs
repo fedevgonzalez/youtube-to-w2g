@@ -12,6 +12,7 @@ import vm from 'node:vm';
 
 const read = (file) => fs.readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
 const html = read('popup.html');
+const policy = read('privacy-policy.md');
 const tag = (id) => html.match(new RegExp(`<\\w+[^>]*\\bid="${id}"[^>]*>`))?.[0] ?? '';
 const attr = (el, name) => el.match(new RegExp(`\\s${name}="([^"]*)"`))?.[1];
 
@@ -65,4 +66,21 @@ test('guardar el formulario sigue almacenando lo mismo', async () => {
   element('apiKey').value = ' example ';
   await element('settingsForm').on.submit({ preventDefault() {} });
   assert.deepEqual(saved, [{ apiKey: 'example', roomKey: '' }]);
+});
+
+test('la politica nombra cada permiso del manifest y cada area de storage', () => {
+  const manifest = JSON.parse(read('manifest.json'));
+  const declared = [
+    ...manifest.permissions,
+    ...manifest.host_permissions,
+    ...manifest.content_scripts.flatMap((script) => script.matches),
+  ];
+  for (const name of [...declared, 'storage.sync', 'storage.local', 'storage.session']) {
+    assert.ok(policy.includes(`\`${name}\``), `falta \`${name}\``);
+  }
+});
+
+test('la politica enlaza el repositorio real, sin marcadores', () => {
+  assert.doesNotMatch(policy, /your-username/);
+  assert.ok(policy.includes('(https://github.com/fedevgonzalez/youtube-to-w2g)'));
 });
