@@ -643,7 +643,7 @@ async function actOnVideo(send, rawUrl, title, tabId) {
   if (send) {
     const r = await sendItems([{ url, title }], tabId);
     flashBadge(r.success);
-    await showNotification(r.success ? r.message : r.error, r.success ? 'success' : 'error');
+    await showNotification(r.success ? r.message : r.error, r.success ? 'success' : 'error', undefined, r.success && !!r.roomUrl);
   } else {
     const r = await queueAdd(url, title);
     flashBadge(r.success);
@@ -880,9 +880,10 @@ async function copyToClipboard(text) {
  * @param {string} message - The notification message
  * @param {string} type - The notification type ('success', 'error', 'info')
  * @param {number} [tabId] - Tab to notify; defaults to the active YouTube tab
+ * @param {boolean} [goToRoom] - Offer a "Go to Room" button (success notices only)
  * @returns {Promise<void>}
  */
-async function showNotification(message, type = 'info', tabId) {
+async function showNotification(message, type = 'info', tabId, goToRoom = false) {
   try {
     // The given tab, else the active YouTube tabs
     const tabs = tabId ? [{ id: tabId }] : await chrome.tabs.query({ url: '*://*.youtube.com/*', active: true });
@@ -892,7 +893,8 @@ async function showNotification(message, type = 'info', tabId) {
       chrome.tabs.sendMessage(tabs[0].id, {
         action: 'showNotification',
         message: message,
-        type: type
+        type: type,
+        goToRoom: !!goToRoom
       }).catch(() => {
         // Content script may not be loaded yet
       });
