@@ -12,7 +12,7 @@ It uses Chrome's extension storage. The extension does not add its own encryptio
 **If you have Chrome sync turned on, Chrome may copy this data to your Google Account and to your other signed-in browsers.**
 
 - Your W2G API key
-- The result of the last key check, together with the last 6 characters of the key. It is updated when W2G creates a room or rejects the key; a successful send to an existing room does not update it
+- The result of the last key check, together with the last 6 characters of the key. It may not reflect every request: for example, a successful send to an existing room does not update it
 - Your current room key
 - Details of a room: stream key, access key and room ID (when available), when they were saved and, in some cases, how the room was found. They may belong to an earlier room than the current one
 - Up to 6 recent room keys
