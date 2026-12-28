@@ -153,6 +153,22 @@ button {
   background-color: #1976D2;
 }
 
+/* Darker blue than .test-btn: white 14px text needs 4.5:1 */
+.reveal-btn {
+  margin-top: 8px;
+  background-color: #1565C0;
+  color: #ffffff;
+}
+
+.reveal-btn:hover {
+  background-color: #0D47A1;
+}
+
+.reveal-btn:focus-visible {
+  outline: 2px solid #0D47A1;
+  outline-offset: 2px;
+}
+
 .status {
   margin-top: 15px;
   padding: 10px;

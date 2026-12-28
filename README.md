@@ -39,7 +39,7 @@ YouTube to Watch2Gether (Y2W) is a Chrome extension that seamlessly integrates w
 - 🎬 **One-Click Magic**: See video → Click button → Video appears in W2G. That's it!
 - 🔄 **Feels Native**: The button looks like it belongs there (because it does)
 - 🎯 **Works Everywhere**: Theater mode? ✓ Fullscreen? ✓ Mobile view? ✓ We got you
-- 🔐 **Your Keys, Your Rules**: Everything stays in your browser's secure storage
+- 🔐 **Your Keys, Your Rules**: Keys and settings are saved in Chrome's extension storage, which Chrome syncs to your Google Account if sync is on
 - 🧺 **Queue It Up**: Shift+click videos to queue them, send them all at once
 - 🖱️ **Right-Click & Hotkeys**: context menu on any video link, `Alt+Shift+Y` to send, `Alt+Shift+Q` to queue
 - ⚡ **Zero Bloat**: So lightweight you'll forget it's there (until you need it)

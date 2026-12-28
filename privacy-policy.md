@@ -12,25 +12,26 @@ It uses Chrome's extension storage. The extension does not add its own encryptio
 **If you have Chrome sync turned on, Chrome may copy this data to your Google Account and to your other signed-in browsers.**
 
 - Your W2G API key
-- Whether W2G last accepted that key, together with the last 6 characters of the key
-- Your current room key and, for that room: stream key, access key and room ID (when available), when it was saved and how it was found
+- The result of the last key check, together with the last 6 characters of the key. It is updated when W2G creates a room or rejects the key; a successful send to an existing room does not update it
+- Your current room key
+- Details of a room: stream key, access key and room ID (when available), when they were saved and, in some cases, how the room was found. They may belong to an earlier room than the current one
 - Up to 6 recent room keys
 - Your settings
 
 ### `storage.local`
 Kept in this browser:
 
-- Your video queue: up to 50 videos, each with its address, title and the time you added it
+- Your video queue: up to 50 videos, each with its address, its title (when available) and the time you added it
 
 ### `storage.session`
 Kept in memory, and cleared when the browser closes or the extension is reloaded:
 
-- The IDs of the tabs that have already shown the "Room URL copied" notice
+- The IDs of the tabs you sent a video from, saved when the extension tries to show the "Room URL copied" notice for them
 
 ## What the extension reads
 - **YouTube pages**, including YouTube players embedded in other websites: video links and titles, to add the Y2W buttons and send the video you choose.
 - **Tab addresses**: when a page finishes loading in any tab, the extension checks whether it is a w2g.tv page. If auto-sync is on, it takes the room key from that address. It does not save or send the addresses of other websites.
-- **w2g.tv pages** whose address contains an access key: it looks for the room's stream key in the address, the page content, data the page keeps in the browser and text you copy on that page. It saves what it finds only if auto-sync is on.
+- **w2g.tv pages** whose address contains an access key: it looks for the room's stream key in the address, the page content, data the page keeps in the browser and text you copy on that page. It saves what it finds only if auto-sync is on. The script also has code that tries to read responses from api.w2g.tv requests made by that page. Chrome keeps extension scripts apart from the page's own code, so it does not see the page's requests.
 - **Quick Join** (off by default): if you turn it on, the extension clicks "Join the Room" on w2g.tv for you.
 
 ## What Watch2Gether receives
@@ -38,12 +39,12 @@ The extension sends requests to the W2G API (api.w2g.tv) when you send a video o
 
 - Your W2G API key
 - The room key, when adding to an existing room
-- The address of each video, and its title. When a new room is created, only the address is sent for the first video.
+- The address of each video and its title, when available (it is empty, for example, when you use the right-click menu on a link). When a new room is created, only the address is sent for the first video.
 
 The extension also opens rooms on w2g.tv in a browser tab, so W2G receives the room key in that address. As with any website, W2G can also see your IP address and basic browser information. W2G handles this data under its own privacy policy.
 
 ## Clipboard
-If auto-copy is on (it is by default), the extension copies the room address to your clipboard after sending.
+If auto-copy is on (it is by default), the extension tries to copy the room address to your clipboard after sending. The copy may not succeed.
 
 ## Deleting your data
 - **Queue**: use "Clear" in the extension popup, or remove videos one by one.
