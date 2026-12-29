@@ -18,6 +18,14 @@ document.addEventListener('DOMContentLoaded', async () => {
   const quickJoinCheckbox = document.getElementById('quickJoin');
   const statusDiv = document.getElementById('status');
 
+  // The API key field is masked; this button reveals it and hides it again.
+  const toggleApiKey = document.getElementById('toggleApiKey');
+  toggleApiKey.addEventListener('click', () => {
+    const reveal = apiKeyInput.type === 'password';
+    apiKeyInput.type = reveal ? 'text' : 'password';
+    toggleApiKey.textContent = reveal ? 'Hide key' : 'Show key';
+  });
+
   // Load existing settings with defaults
   const settings = await chrome.storage.sync.get(['apiKey', 'roomKey', 'autoSync', 'autoCopy', 'quickJoin']);
   if (settings.apiKey) {

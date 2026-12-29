@@ -86,7 +86,7 @@ if (isExtensionValid()) {
   try {
     chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       if (request.action === 'showNotification') {
-        showNotification(request.message, request.type, request.roomUrl);
+        showNotification(request.message, request.type, request.goToRoom === true);
         sendResponse({ success: true });
       }
       return true;
@@ -292,7 +292,7 @@ function sendVideo(button, getVideo, queue) {
         } else {
           message = 'Video added to W2G!';
         }
-        showNotification(message, 'success', response.roomUrl);
+        showNotification(message, 'success', !!response.roomUrl);
         flash('success');
       } else {
         showNotification(response.error || 'Failed to add video', 'error');
@@ -331,7 +331,7 @@ const NotificationManager = {
     this.notifications = [];
   },
 
-  show(message, type = 'info', roomUrl = null) {
+  show(message, type = 'info', goToRoom = false) {
     // Remove oldest if at capacity
     if (this.notifications.length >= this.MAX_NOTIFICATIONS) {
       const oldest = this.notifications[0];
@@ -346,10 +346,10 @@ const NotificationManager = {
       }
     }
 
-    this.create(message, type, roomUrl);
+    this.create(message, type, goToRoom);
   },
 
-  create(message, type, roomUrl) {
+  create(message, type, goToRoom) {
     // Create notification element
     const element = document.createElement('div');
     element.className = `w2g-notification ${type}`;
@@ -360,8 +360,9 @@ const NotificationManager = {
     messageEl.textContent = message;
     element.appendChild(messageEl);
 
-    // Add "Go to Room" button if needed
-    if (roomUrl && type === 'success') {
+    // Add "Go to Room" button if needed. The room address is never kept in
+    // the page: the service worker looks it up when the button is clicked.
+    if (goToRoom && type === 'success') {
       const buttonContainer = document.createElement('div');
       buttonContainer.className = 'w2g-notification-actions';
 
@@ -369,7 +370,7 @@ const NotificationManager = {
       button.className = 'w2g-notification-button';
       button.textContent = 'Go to Room';
       button.addEventListener('click', () => {
-        handleGoToRoom(roomUrl);
+        handleGoToRoom();
         this.remove(notif);
       });
 
@@ -480,16 +481,13 @@ const NotificationManager = {
 NotificationManager.init();
 
 // Unified notification function - single entry point
-function showNotification(message, type = 'info', roomUrl = null) {
-  NotificationManager.show(message, type, roomUrl);
+function showNotification(message, type = 'info', goToRoom = false) {
+  NotificationManager.show(message, type, goToRoom);
 }
 
 // Function to handle "Go to Room" button click
-function handleGoToRoom(roomUrl) {
-  safeRuntimeSendMessage({
-    action: 'goToRoom',
-    roomUrl: roomUrl
-  }, (response) => {
+function handleGoToRoom() {
+  safeRuntimeSendMessage({ action: 'goToRoom' }, (response) => {
     if (response && response.error) {
       console.error('Error navigating to room:', response.error);
     }

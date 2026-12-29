@@ -69,6 +69,7 @@ function area(name) {
 }
 const sync = area('sync');
 const local = area('local');
+const session = area('session');
 const ev = { addListener() {} };
 const badge = { text: null, color: null };
 const menus = [];
@@ -79,7 +80,7 @@ let activeTab = ytTab;
 
 const chrome = {
   runtime: { onMessage: { addListener: (f) => (listeners.message = f) }, onInstalled: { addListener: (f) => (listeners.installed = f) }, lastError: null },
-  storage: { sync, local, onChanged: { addListener: (f) => listeners.storage.push(f) } },
+  storage: { sync, local, session, onChanged: { addListener: (f) => listeners.storage.push(f) } },
   tabs: {
     create: async (o) => { tabsOpened.push(o.url); },
     query: async (o) => {
@@ -104,6 +105,7 @@ const send = (m) => new Promise((r) => listeners.message(m, { tab: { id: 1 } }, 
 const reset = async (cfg = {}) => {
   await sleep(); await fireTimers();
   for (const k of Object.keys(sync.data)) delete sync.data[k];
+  for (const k of Object.keys(session.data)) delete session.data[k];
   await local.set({ queue: [] }); await sleep();
   Object.assign(sync.data, { apiKey: process.env.W2G_KEY || 'testkey123456', autoCopy: false, createNewRoom: false, roomKey: '' }, cfg);
   calls.length = tabsOpened.length = notes.length = 0;
@@ -378,6 +380,81 @@ await test('badge flashes on menu/command success and failure, then restores cou
   assert.equal(badge.text, '\u2713');
   await sleep(); assert.equal(badge.text, '\u2713', 'count update must not clobber the flash');
   await fireTimers(); assert.equal(badge.text, '2');
+});
+
+// Everything the extension shows inside a YouTube page: no room key, no room link
+const pageNotes = async () => (await sleep(), notes.slice());
+const assertNoRoomData = (n) => {
+  const roomKey = sync.data.roomKey;
+  for (const m of n) {
+    const all = JSON.stringify(m);
+    assert.ok(!all.includes(roomKey), `notice carries the room key: ${all}`);
+    assert.ok(!/w2g\.tv|\?r=|access_key/i.test(m.message), `notice carries a room link: ${m.message}`);
+  }
+};
+
+await test('notices to the page carry no room key or room link (auto-sync, send, menu, shortcut)', async () => {
+  await reset({ createNewRoom: true });
+  forceFake = true;
+  await send({ action: 'streamkeyFound', streamkey: 'secretroom123', accessKey: 'ak1', source: 'test' });
+  let n = await pageNotes();
+  assert.equal(n.length, 1); assert.equal(n[0].type, 'success'); assert.match(n[0].message, /synced/);
+  assertNoRoomData(n);
+  await send({ action: 'sendToW2G', videoUrl: V('aaaaaaaaaaa'), videoTitle: 't' });
+  await listeners.command('send-video', ytTab);
+  await listeners.menuClick({ menuItemId: 'send-link', linkUrl: V('ccccccccccc') }, ytTab);
+  n = await pageNotes();
+  assert.ok(n.length >= 3); assert.ok(n.every((m) => m.type === 'success'));
+  assertNoRoomData(n);
+  // "Go to Room" still opens the room, asking the service worker for it
+  tabsOpened.length = 0;
+  const g = await send({ action: 'goToRoom' });
+  assert.equal(g.success, true); eq(tabsOpened, [`https://w2g.tv/?r=${sync.data.roomKey}`]);
+});
+
+// "Go to Room" goes only with the notice of a video sent to the room, i.e.
+// where the room address used to be sent (auto-copy, auto-sync and the queue
+// never carried one)
+const offersGoToRoom = (m) => m.goToRoom === true;
+const plainNotice = (m) => assert.equal(m.goToRoom, false, m.message);
+
+await test('"Go to Room" is offered only by the notice of a video sent to the room', async () => {
+  await reset({ roomKey: 'fakekey', autoCopy: true });
+  forceFake = true;
+  await listeners.command('send-video', ytTab); // added to the saved room, room URL auto-copied
+  let n = await pageNotes();
+  const copied = n.find((m) => /Auto-copy/.test(m.message));
+  const added = n.find((m) => /added to W2G playlist/.test(m.message));
+  assert.ok(copied && added, `both notices shown: ${JSON.stringify(n)}`);
+  assert.ok(offersGoToRoom(added), 'sent to the room asks for the button');
+  assert.ok(!offersGoToRoom(copied), 'auto-copy notice does not'); plainNotice(copied);
+  assertNoRoomData(n);
+
+  await reset({ createNewRoom: true });
+  forceFake = true;
+  await listeners.menuClick({ menuItemId: 'send-link', linkUrl: V('ccccccccccc') }, ytTab);
+  await sleep();
+  n = await pageNotes();
+  assert.match(n.at(-1).message, /Created new W2G room/);
+  assert.ok(offersGoToRoom(n.at(-1)), 'new room created asks for the button');
+  assertNoRoomData(n);
+
+  await listeners.command('queue-video', ytTab);
+  n = await pageNotes();
+  assert.match(n.at(-1).message, /Added to Y2W queue/);
+  assert.ok(!offersGoToRoom(n.at(-1)), 'queued video does not'); plainNotice(n.at(-1));
+
+  await send({ action: 'streamkeyFound', streamkey: 'secretroom123', accessKey: 'ak1', source: 'test' });
+  n = await pageNotes();
+  assert.match(n.at(-1).message, /synced/);
+  assert.ok(!offersGoToRoom(n.at(-1)), 'room synced does not'); plainNotice(n.at(-1));
+  assertNoRoomData(n);
+
+  // Clicking it with no room saved is a harmless error
+  await reset();
+  tabsOpened.length = 0;
+  eq(await send({ action: 'goToRoom' }), { success: false, error: 'No room saved yet' });
+  eq(tabsOpened, []);
 });
 
 // ---- report ---------------------------------------------------------------

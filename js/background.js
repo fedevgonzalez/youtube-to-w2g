@@ -105,7 +105,7 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
             await chrome.storage.sync.set({ roomKey: newRoomKey });
 
             // Show notification via content script
-            await showNotification(`Auto-sync: Room ${newRoomKey} synced!`, 'success');
+            await showNotification('Auto-sync: Room synced!', 'success');
 
             // Reset last unknown access key since we successfully synced a room
             lastUnknownAccessKey = null;
@@ -179,7 +179,7 @@ async function openSettings(tabId) {
   try {
     await chrome.action.openPopup();
   } catch (e) {
-    await showNotification('Click the Y2W icon in your browser toolbar to finish setting it up.', 'info', null, tabId);
+    await showNotification('Click the Y2W icon in your browser toolbar to finish setting it up.', 'info', tabId);
   }
 }
 
@@ -221,7 +221,7 @@ async function handleStreamkeyFound(streamkey, accessKey, source) {
     });
 
     // Show notification
-    await showNotification(`Auto-sync: Room ${streamkey} synced!`, 'success');
+    await showNotification('Auto-sync: Room synced!', 'success');
 
     // Reset last unknown access key since we successfully synced a room
     lastUnknownAccessKey = null;
@@ -643,7 +643,7 @@ async function actOnVideo(send, rawUrl, title, tabId) {
   if (send) {
     const r = await sendItems([{ url, title }], tabId);
     flashBadge(r.success);
-    await showNotification(r.success ? r.message : r.error, r.success ? 'success' : 'error', r.success ? r.roomUrl : null);
+    await showNotification(r.success ? r.message : r.error, r.success ? 'success' : 'error', undefined, r.success && !!r.roomUrl);
   } else {
     const r = await queueAdd(url, title);
     flashBadge(r.success);
@@ -757,11 +757,19 @@ async function checkApiKeyValid() {
 /**
  * Handles navigating to a W2G room - either focuses existing tab or opens new one
  *
- * @param {string} roomUrl - The room URL to navigate to
+ * @param {string} [roomUrl] - The room URL to navigate to; when omitted, the
+ *   saved room is used (the content script never receives the room address)
  * @returns {Promise<Object>} Result object with success status
  */
 async function handleGoToRoom(roomUrl) {
   try {
+    if (!roomUrl) {
+      const { roomKey } = await chrome.storage.sync.get(['roomKey']);
+      if (!roomKey) {
+        return { success: false, error: 'No room saved yet' };
+      }
+      roomUrl = `https://w2g.tv/?r=${roomKey}`;
+    }
     // Extract identifiers from URL to match existing tabs
     const url = new URL(roomUrl);
     let searchParams = [];
@@ -865,15 +873,17 @@ async function copyToClipboard(text) {
 }
 
 /**
- * Shows a notification to the user via content script on YouTube tabs
+ * Shows a notification to the user via content script on YouTube tabs. Never
+ * pass a room key or room address here: page scripts can read what YouTube
+ * shows, so the content script asks for the room when "Go to Room" is clicked.
  *
  * @param {string} message - The notification message
  * @param {string} type - The notification type ('success', 'error', 'info')
- * @param {string|null} roomUrl - Optional room URL for "Go to Room" button
  * @param {number} [tabId] - Tab to notify; defaults to the active YouTube tab
+ * @param {boolean} [goToRoom] - Offer a "Go to Room" button (success notices only)
  * @returns {Promise<void>}
  */
-async function showNotification(message, type = 'info', roomUrl = null, tabId) {
+async function showNotification(message, type = 'info', tabId, goToRoom = false) {
   try {
     // The given tab, else the active YouTube tabs
     const tabs = tabId ? [{ id: tabId }] : await chrome.tabs.query({ url: '*://*.youtube.com/*', active: true });
@@ -884,7 +894,7 @@ async function showNotification(message, type = 'info', roomUrl = null, tabId) {
         action: 'showNotification',
         message: message,
         type: type,
-        roomUrl: roomUrl
+        goToRoom: !!goToRoom
       }).catch(() => {
         // Content script may not be loaded yet
       });
