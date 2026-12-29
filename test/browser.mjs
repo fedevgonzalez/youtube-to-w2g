@@ -4,7 +4,8 @@
 // this script and, as a second lock, resolved to 127.0.0.1:9 by Chromium.
 // Run: npm run browser   (needs network: YouTube is really loaded; no W2G key, W2G_KEY is never read)
 // Exit codes: 0 all pass, 1 real failure (e.g. video cards without Y2W buttons), 2 inconclusive
-// (consent / bot wall / not enough cards / end screen that could not be reached).
+// (consent / bot wall / not enough cards / end screen that could not be reached or was not drawn).
+// node test/browser.mjs --endscreen-only   only checks endscreenOutcome, without a browser
 import { chromium } from 'playwright';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -20,7 +21,11 @@ const MIN_BUTTONS = 6; // the steps below click one button each
 // A page of our own with a YouTube player in an iframe: where the extension adds its end screen buttons
 const EMBED_HOST = 'https://y2w-embed.test/';
 const WATCH_URL = (id) => `https://www.youtube.com/watch?v=${id}`;
-const videoId = (s) => s?.match(/[?&]v=([\w-]{11})|\/(?:vi|shorts|embed|live)\/([\w-]{11})/)?.slice(1).find(Boolean) || null;
+const videoId = (s) => /^[\w-]{11}$/.test(s || '') ? s : s?.match(/[?&]v=([\w-]{11})|\/(?:vi|shorts|embed|live)\/([\w-]{11})/)?.slice(1).find(Boolean) || null;
+
+// Outcome of the end screen case from what the player showed when the video ended: how many end
+// screen elements YouTube drew and how many of them carry a Y2W button. Pure: checked without a browser (--endscreen-only)
+export const endscreenOutcome = (endscreen, buttons) => endscreen === 0 ? 'inconclusive' : buttons === 0 ? 'fail' : 'ok';
 
 const rows = [];
 const check = (name, ok, detail) => rows.push({ case: name, result: ok ? 'PASS' : 'FAIL', detail });
@@ -63,6 +68,15 @@ async function tabTo(page, selector, max = 20) {
     await page.keyboard.press('Tab');
   }
   return false;
+}
+
+if (process.argv.includes('--endscreen-only')) {
+  // 2: nothing to measure; 1: YouTube drew the end screen and the extension put no button on it; otherwise go on
+  const cases = [[0, 0, 'inconclusive'], [3, 0, 'fail'], [3, 2, 'ok']];
+  const wrong = cases.filter(([endscreen, buttons, expected]) => endscreenOutcome(endscreen, buttons) !== expected);
+  for (const [endscreen, buttons, expected] of cases) console.log(`endscreen=${endscreen} buttons=${buttons} -> ${endscreenOutcome(endscreen, buttons)} (expected ${expected})`);
+  console.log(wrong.length ? `FAIL: ${wrong.length} case(s)` : 'All endscreenOutcome checks passed.');
+  process.exit(wrong.length ? 1 : 0);
 }
 
 const dir = mkdtempSync(join(tmpdir(), 'y2w-browser-'));
@@ -223,9 +237,10 @@ try {
       const got = (await waitNotifs(yt, before + 1)).slice(before);
       check('3 no room: says a new room was created', got.some(t => /New W2G room created/.test(t)), got.join(' | '));
       const create = api.calls.find(c => c.url.endsWith('/rooms/create.json'));
-      check('3 no room: one create request with the key and a video', api.calls.filter(c => c.url.endsWith('/rooms/create.json')).length === 1 && create?.body?.w2g_api_key === FAKE_KEY && /^https:\/\/www\.youtube\.com\/watch\?v=[\w-]{11}$/.test(create?.body?.share), JSON.stringify(create?.body));
       const clickedVideo = await cardUrl(createdCard);
-      check('3 no room: the room is created with the clicked thumbnail\'s video', create?.body?.share === clickedVideo, `created=${create?.body?.share} clicked=${clickedVideo}`);
+      // /shorts/ID and /watch?v=ID are the same video
+      check('3 no room: one create request with the key and a video', api.calls.filter(c => c.url.endsWith('/rooms/create.json')).length === 1 && create?.body?.w2g_api_key === FAKE_KEY && !!videoId(create?.body?.share), JSON.stringify(create?.body));
+      check('3 no room: the room is created with the clicked thumbnail\'s video', videoId(create?.body?.share) === videoId(clickedVideo), `created=${create?.body?.share} clicked=${clickedVideo}`);
       // A new tab announces itself as about:blank first; wait for its URL to commit
       const roomTab = await newPage;
       await roomTab?.waitForLoadState('domcontentloaded').catch(() => {});
@@ -395,14 +410,20 @@ try {
         note('7 endscreen', 'INCONCLUSIVE', attempts.join(' || ') || 'no video to try');
       } else {
         const { site, frame, end, where } = reached;
-        if (end.buttons === 0) {
+        const outcome = endscreenOutcome(end.endscreen, end.buttons);
+        if (outcome === 'inconclusive') {
           note('7 endscreen', 'INCONCLUSIVE', `the video ended but this Chromium shows no end screen to add buttons to: ${where}`);
+        } else if (outcome === 'fail') {
+          // YouTube drew the end screen and no card got a button: what this test exists to catch
+          check('7 endscreen: end screen items get the Y2W buttons', false, `${end.endscreen} items, 0 buttons ${where}`);
         } else {
           // the end screen was reached and has buttons: a click that sends nothing is a real failure
           const wanted = await frame.evaluate(() => {
             const b = document.querySelector('.w2g-endscreen-button');
             const still = b.closest('.ytp-videowall-still, .ytp-ce-video, .ytp-ce-element, .ytp-endscreen-element') || b.parentElement;
-            return still.getAttribute('data-video-id') || still.querySelector('a[href]')?.getAttribute('href') || still.querySelector('img')?.getAttribute('src') || '';
+            // data-video-id is the ID itself when it has eleven characters; anything else is a link or an image address
+            const id = still.getAttribute('data-video-id');
+            return /^[\w-]{11}$/.test(id || '') ? id : still.querySelector('a[href]')?.getAttribute('href') || still.querySelector('img')?.getAttribute('src') || '';
           });
           const expected = WATCH_URL(videoId(wanted));
           const endBtn = frame.locator('.w2g-endscreen-button').first();
