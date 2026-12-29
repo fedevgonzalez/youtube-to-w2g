@@ -88,6 +88,7 @@ try {
     headless: true,
     viewport: { width: 1280, height: 900 },
     args: [
+      '--mute-audio',
       `--disable-extensions-except=${repo}`, `--load-extension=${repo}`,
       '--host-resolver-rules=MAP api.w2g.tv 127.0.0.1:9, MAP w2g.tv 127.0.0.1:9, MAP *.w2g.tv 127.0.0.1:9',
     ],
