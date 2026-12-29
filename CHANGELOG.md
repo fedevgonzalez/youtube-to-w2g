@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-28
+
+### Fixed
+- The auto-copy notice no longer appears twice for the same tab
+- When the popup cannot be opened, a notice explains how to reach the settings
+- The "Go to Room" button opens the saved room, and shows only after sending a video
+- The API key field in the popup hides the key, with a button to show it
+- The privacy policy matches what the extension stores and sends
+
 ### Added
 - `npm run zip` builds the store package (`y2w-extension.zip`, ~41 KB) from the committed files only, with the same bytes on every run; promotional images stay out
 
