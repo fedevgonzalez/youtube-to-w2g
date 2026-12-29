@@ -14,30 +14,20 @@
 // Track last unknown access_key to avoid duplicate notifications
 let lastUnknownAccessKey = null;
 
-// Auto-copy notification management - only notify once per session/tab
-let autoCopyState = {
-  notifiedTabs: new Set(), // Track which tabs have been notified
-  sessionNotified: false    // Track if we've notified in this session
-};
-
-// Auto-copy notification - only show once per tab/session
+// Auto-copy notification - only once per tab. Kept in storage.session because
+// the suspended service worker loses its globals. Tab ids are not reused within
+// a browser session, so closed tabs need no cleanup.
 async function notifyAutoCopyIfNeeded(url, tabId) {
-  // If we've already notified this tab, skip
-  if (autoCopyState.notifiedTabs.has(tabId)) {
-    return;
+  const firstTime = await serial(async () => {
+    const { autoCopyTabs = [] } = await chrome.storage.session.get(['autoCopyTabs']);
+    if (autoCopyTabs.includes(tabId)) return false;
+    await chrome.storage.session.set({ autoCopyTabs: [...autoCopyTabs, tabId] });
+    return true;
+  });
+  if (firstTime) {
+    await showNotification('Auto-copy: Room URL copied to clipboard!', 'success');
   }
-
-  // Mark this tab as notified
-  autoCopyState.notifiedTabs.add(tabId);
-
-  // Show notification
-  await showNotification('Auto-copy: Room URL copied to clipboard!', 'success');
 }
-
-// Clean up closed tabs from notification tracking
-chrome.tabs.onRemoved.addListener((tabId) => {
-  autoCopyState.notifiedTabs.delete(tabId);
-});
 
 // Auto-sync: Listen for W2G URL visits and extract room ID
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
@@ -163,8 +153,10 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       .catch(error => sendResponse({ valid: false, error: error.message }));
     return true;
   } else if (request.action === 'openPopup') {
-    chrome.action.openPopup();
-    sendResponse({ success: true });
+    openSettings(sender.tab?.id)
+      .then(() => sendResponse({ success: true }))
+      .catch(error => sendResponse({ success: false, error: error.message }));
+    return true;
   } else if (request.action === 'goToRoom') {
     handleGoToRoom(request.roomUrl)
       .then(result => sendResponse(result))
@@ -177,6 +169,19 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     return true;
   }
 });
+
+/**
+ * Opens the settings popup. openPopup() needs Chrome 127+ and can reject (e.g.
+ * no focused window); the person is then told to open it from the toolbar. Not
+ * opened as a tab: a lingering form could save a stale room over an auto-sync.
+ */
+async function openSettings(tabId) {
+  try {
+    await chrome.action.openPopup();
+  } catch (e) {
+    await showNotification('Click the Y2W icon in your browser toolbar to finish setting it up.', 'info', null, tabId);
+  }
+}
 
 /**
  * Handles streamkey found by W2G content script
@@ -865,15 +870,16 @@ async function copyToClipboard(text) {
  * @param {string} message - The notification message
  * @param {string} type - The notification type ('success', 'error', 'info')
  * @param {string|null} roomUrl - Optional room URL for "Go to Room" button
+ * @param {number} [tabId] - Tab to notify; defaults to the active YouTube tab
  * @returns {Promise<void>}
  */
-async function showNotification(message, type = 'info', roomUrl = null) {
+async function showNotification(message, type = 'info', roomUrl = null, tabId) {
   try {
-    // Find active YouTube tabs
-    const tabs = await chrome.tabs.query({ url: '*://*.youtube.com/*', active: true });
+    // The given tab, else the active YouTube tabs
+    const tabs = tabId ? [{ id: tabId }] : await chrome.tabs.query({ url: '*://*.youtube.com/*', active: true });
 
     if (tabs.length > 0) {
-      // Send notification to first active YouTube tab
+      // Send notification to the first of them
       chrome.tabs.sendMessage(tabs[0].id, {
         action: 'showNotification',
         message: message,
