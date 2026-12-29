@@ -7,13 +7,14 @@ import { chromium } from 'playwright';
 import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { createContext, runInContext } from 'node:vm';
 
 const repo = resolve(import.meta.dirname, '..');
-// Same selectors as js/content.js, read from its source so they cannot drift
-const src = readFileSync(join(repo, 'js/content.js'), 'utf8');
-const pick = (name) => src.match(new RegExp(`const ${name} = '([^']+)'`))?.[1];
-const EXCLUDE = pick('THUMB_EXCLUDE'), MEDIA = pick('THUMB_MEDIA');
-if (!EXCLUDE || !MEDIA) throw new Error('THUMB_EXCLUDE / THUMB_MEDIA not found in js/content.js');
+// Same selectors as js/content.js, read from js/selectors.js so they cannot drift
+const moduleCtx = createContext({});
+runInContext(readFileSync(join(repo, 'js/selectors.js'), 'utf8'), moduleCtx);
+const { thumbExclude: EXCLUDE, thumbMedia: MEDIA } = moduleCtx.YT_SELECTORS;
+if (!EXCLUDE || !MEDIA) throw new Error('thumbExclude / thumbMedia not found in js/selectors.js');
 
 const measure = ([EXCLUDE, MEDIA]) => {
   const isVideo = (a) => {

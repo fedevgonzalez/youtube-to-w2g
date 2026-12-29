@@ -28,6 +28,7 @@ youtube-to-w2g/
 ├── js/
 │   ├── background.js  # Service worker for API communication
 │   ├── content.js     # Content script for YouTube integration
+│   ├── selectors.js   # Every YouTube selector, grouped by place (read before content.js)
 │   └── popup.js       # Popup interface logic
 ├── test/
 │   ├── smoke.mjs      # Loads the real extension on YouTube; fails if thumbnail buttons stop appearing
@@ -62,7 +63,7 @@ npm run smoke          # needs network + a free Chromium (~1 GB RAM); never clic
 npm run api            # offline; W2G_KEY=<key> npm run api creates real temporary rooms
 ```
 
-YouTube markup changes often. Thumbnail discovery in `js/content.js` is structural (links to /watch?v= or /shorts/ that wrap a thumbnail) rather than class-based; when buttons vanish, run the smoke test before touching selectors.
+YouTube markup changes often. Thumbnail discovery in `js/content.js` is structural (links to /watch?v= or /shorts/ that wrap a thumbnail) rather than class-based; every YouTube selector lives in `js/selectors.js` (`YT_SELECTORS`), so that is the only file to touch when one changes. When buttons vanish, run the smoke test before touching selectors.
 
 ## Architecture
 
