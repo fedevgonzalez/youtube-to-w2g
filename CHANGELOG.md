@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.2] - 2026-12-30
+
+### Fixed
+- **The Y2W button stays visible while YouTube plays the animated preview.** In search results the preview covered the button within a fraction of a second, and the click opened the video instead of sending it
+- When Watch2Gether fails, the notice says what to do instead of showing the server's answer
+
+### Added
+- The popup links to the page where the W2G API key is created
+
 ## [1.3.1] - 2026-12-28
 
 ### Fixed

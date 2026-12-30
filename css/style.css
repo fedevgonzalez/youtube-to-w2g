@@ -252,7 +252,8 @@ html[dark] .w2g-button,
 /* Show button on hover/focus of the thumbnail host (structural, class-name independent) */
 .w2g-thumb-host:hover .w2g-thumbnail-button,
 .w2g-thumb-host:focus-within .w2g-thumbnail-button,
-.w2g-thumbnail-button:focus-visible {
+.w2g-thumbnail-button:focus-visible,
+.w2g-preview-button {
   opacity: 1 !important;
 }
 

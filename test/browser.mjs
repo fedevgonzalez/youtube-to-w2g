@@ -284,6 +284,42 @@ try {
       note('3 room: other notices on the page', 'INFO', got.filter(t => !/Video added/.test(t)).join(' | '));
     }
 
+    // 8. Animated preview: YouTube lays one <ytd-video-preview> over the card under the pointer. With the
+    // real mouse (clickCard forces its clicks), the button must still be there and send that card's video
+    {
+      const hosts = yt.locator('ytd-video-renderer a.w2g-thumb-host');
+      const results = [];
+      for (let i = 0; i < Math.min(await hosts.count(), 12) && results.length < 4; i++) {
+        const host = hosts.nth(i);
+        if (!(await host.isVisible().catch(() => false))) continue;
+        await yt.mouse.move(1275, 895);
+        await host.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+        await yt.waitForTimeout(1200);
+        const box = await host.boundingBox();
+        const spot = { x: box.x + 24, y: box.y + box.height - 24 }; // centre of the card's button
+        await yt.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        await yt.mouse.move(box.x + box.width / 2 + 5, box.y + box.height / 2 + 3, { steps: 3 });
+        const covered = await yt.waitForFunction(({ x, y }) => document.elementFromPoint(x, y)?.closest('ytd-video-preview'), spot, { timeout: 4000 }).then(() => true).catch(() => false);
+        if (!covered) continue; // no preview for this card: its own button was measured above
+        await yt.waitForTimeout(results.length % 2 ? 1500 : 0); // right away, and with the video already playing
+        const card = await host.evaluate((el) => ({ href: el.getAttribute('href'), title: (el.closest('#dismissible') || el.parentElement).querySelector('#video-title, h3')?.textContent.trim() }));
+        const before = (await notifs(yt)).length;
+        api.calls = [];
+        await yt.mouse.move(spot.x, spot.y, { steps: 6 });
+        const onButton = await yt.evaluate(({ x, y }) => { const b = document.elementFromPoint(x, y)?.closest('.w2g-thumbnail-button'); return !!b && +getComputedStyle(b).opacity > 0.9; }, spot);
+        if (onButton) { // a click that misses the button opens the video and ends the run
+          await yt.mouse.click(spot.x, spot.y);
+          await waitNotifs(yt, before + 1);
+        }
+        const item = api.calls[0]?.body?.add_items?.[0];
+        results.push({ ok: onButton && api.calls.length === 1 && item?.url === WATCH_URL(videoId(card.href)) && item?.title === card.title && yt.url().startsWith(SEARCH), onButton, sent: item?.url, title: item?.title, card });
+        await yt.waitForTimeout(500);
+      }
+      if (!results.length) note('8 preview', 'INCONCLUSIVE', 'YouTube showed no animated preview over the cards');
+      else check('8 preview: the button stays over the preview and sends that video', results.every(r => r.ok), `${results.filter(r => r.ok).length}/${results.length} ` + JSON.stringify(results.filter(r => !r.ok)));
+      await yt.mouse.move(1275, 895);
+    }
+
     // 5. Service worker stops and comes back: no repeated notices
     {
       const autoCopy = async () => (await notifs(yt)).filter(t => /Auto-copy/.test(t)).length;

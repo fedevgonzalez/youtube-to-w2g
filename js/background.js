@@ -274,6 +274,13 @@ async function autoCopyRoomUrl(w2gUrl, tabId) {
   }
 }
 
+// What the person reads when W2G answers with an error; the answer itself only goes to the console
+function apiErrorMessage(status) {
+  if (status === 429) return 'Too many videos sent to Watch2Gether. Wait a minute and try again.';
+  if (status >= 500) return 'Watch2Gether is not responding right now. Try again in a few minutes.';
+  return 'Watch2Gether did not accept the video. Check the room in the extension settings.';
+}
+
 /**
  * Sends one or more videos to Watch2Gether via API
  *
@@ -325,7 +332,8 @@ async function sendItems(items, tabId = null) {
           throw new Error('Invalid API key. Please check your API key in the extension settings.');
         }
 
-        throw new Error(`Failed to create room: ${createResponse.status} - ${errorText}`);
+        console.error('API Error Response:', createResponse.status, errorText);
+        throw new Error(apiErrorMessage(createResponse.status));
       }
 
       const roomData = await createResponse.json();
@@ -426,7 +434,7 @@ async function sendItems(items, tabId = null) {
           // Create new room with the videos
           return sendItems(items, tabId);
         }
-        throw new Error(`W2G API error: ${response.status} - ${errorText}`);
+        throw new Error(apiErrorMessage(response.status));
       }
 
       // Build room URL - always use short format with streamkey

@@ -37,6 +37,9 @@ var YT_SELECTORS = Object.freeze({
   // Never decorated: the player itself, its overlays (captions, ads) and the chrome around the content
   thumbExclude: '#movie_player, .html5-video-player, [class*="ytp-"], ytd-masthead, ytd-guide-renderer, ytd-channel-renderer, ytd-comments, ytd-comment-view-model, ytd-comment-thread-renderer, ytd-ad-slot-renderer, ytd-in-feed-ad-layout-renderer, ytd-display-ad-renderer, ytd-promoted-video-renderer, ytd-banner-promo-renderer',
 
+  // Animated preview: the single element YouTube lays over the card under the pointer, in a layer above every card
+  preview: 'ytd-video-preview',
+
   // Cards: the renderer that wraps a thumbnail, where its title is looked up
   card: 'yt-lockup-view-model, ytm-shorts-lockup-view-model, ytd-video-renderer, ytd-compact-video-renderer, ytd-rich-item-renderer, ytd-grid-video-renderer, ytd-playlist-video-renderer, ytd-playlist-panel-video-renderer, ytd-reel-item-renderer',
   cardTitle: Object.freeze([

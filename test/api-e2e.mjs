@@ -193,6 +193,17 @@ await test('queueSend failing (500) keeps the queue', async () => {
   assert.equal(empty.success, false); assert.equal(calls.length, 2, 'empty queue must not call the API');
 });
 
+await test('W2G errors read as plain sentences, without the server answer', async () => {
+  for (const [settings, part] of [[{}, 'create'], [{ roomKey: 'fakekey' }, 'sync']]) {
+    for (const [status, text] of [[500, 'Watch2Gether is not responding right now. Try again in a few minutes.'], [429, 'Too many videos sent to Watch2Gether. Wait a minute and try again.'], [404, 'Watch2Gether did not accept the video. Check the room in the extension settings.']]) {
+      await reset(settings);
+      forceFake = true; fake[part] = status;
+      const r = await send({ action: 'sendToW2G', videoUrl: V('aaaaaaaaaaa'), videoTitle: 't' });
+      assert.equal(r.success, false); assert.equal(r.error, text);
+    }
+  }
+});
+
 await test('bad key -> error and validity cached false', async () => {
   await reset({ apiKey: 'bad_key_000000' });
   forceFake = true; fake.create = 401;

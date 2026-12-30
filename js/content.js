@@ -39,7 +39,7 @@ function safeRuntimeSendMessage(message, callback) {
   if (!isExtensionValid()) {
     console.warn('[Y2W] Extension context invalidated. Please reload the page.');
     if (callback) {
-      callback({ success: false, error: 'Extension context invalidated' });
+      callback({ success: false, error: 'Could not reach Y2W. Reload the page and try again.' });
     }
     return;
   }
@@ -49,7 +49,7 @@ function safeRuntimeSendMessage(message, callback) {
     if (!chrome.runtime || typeof chrome.runtime.sendMessage !== 'function') {
       console.warn('[Y2W] Extension context invalidated. Please reload the page.');
       if (callback) {
-        callback({ success: false, error: 'Extension context invalidated' });
+        callback({ success: false, error: 'Could not reach Y2W. Reload the page and try again.' });
       }
       return;
     }
@@ -59,7 +59,7 @@ function safeRuntimeSendMessage(message, callback) {
       if (!isExtensionValid()) {
         console.warn('[Y2W] Extension context invalidated during message handling.');
         if (callback) {
-          callback({ success: false, error: 'Extension context invalidated' });
+          callback({ success: false, error: 'Could not reach Y2W. Reload the page and try again.' });
         }
         return;
       }
@@ -256,7 +256,7 @@ function sendVideo(button, getVideo, queue) {
   safeRuntimeSendMessage({ action: 'checkApiKeyValid' }, (response) => {
     if (!response || (response.error && response.success === false)) {
       console.error('[Y2W] Extension error:', response?.error);
-      showNotification('Extension error: ' + (response?.error || 'Unknown error'), 'error');
+      showNotification(response?.error || 'Could not reach Y2W. Reload the page and try again.', 'error');
       done();
       return;
     }
@@ -272,8 +272,8 @@ function sendVideo(button, getVideo, queue) {
     }
 
     safeRuntimeSendMessage({ action: 'sendToW2G', videoUrl, videoTitle }, (response) => {
-      if (!response || (response.error && response.success === false)) {
-        showNotification('Extension error: ' + (response?.error || 'Unknown error'), 'error');
+      if (!response) {
+        showNotification('Could not reach Y2W. Reload the page and try again.', 'error');
       } else if (response.success) {
         let message;
         if (response.action === 'created_room') {
@@ -611,7 +611,25 @@ function addButtonToThumbnail(host) {
   host.classList.add('w2g-thumb-host');
   // Only static elements need a containing block; YouTube's own absolute/relative positioning must stay untouched
   if (getComputedStyle(host).position === 'static') host.style.position = 'relative';
+  host.appendChild(createThumbnailButton(() => resolveThumbVideo(host)));
+}
 
+// The animated preview covers the card's own button, so it carries one in the same corner. YouTube reuses
+// the element for every card: the video is the one it links to at click time, with the title of its card
+function addButtonToPreview() {
+  const preview = document.querySelector(YT_SELECTORS.preview);
+  if (!preview || preview.querySelector('.w2g-preview-button')) return;
+  const button = createThumbnailButton(() => {
+    const video = resolveThumbVideo(preview);
+    const card = [...document.querySelectorAll('a.w2g-thumb-host')].find(a => video.videoUrl?.endsWith(`=${videoIdFromHref(a.href)}`));
+    return card ? resolveThumbVideo(card) : video;
+  });
+  button.classList.add('w2g-preview-button');
+  button.tabIndex = -1; // the card's own button is the one the keyboard reaches
+  preview.appendChild(button);
+}
+
+function createThumbnailButton(getVideo) {
   const button = document.createElement('button');
   button.className = 'w2g-thumbnail-button youtube';
   button.title = 'Send to Watch2Gether (Shift+click: add to queue)';
@@ -620,9 +638,9 @@ function addButtonToThumbnail(host) {
   button.addEventListener('click', (e) => {
     e.preventDefault();
     e.stopPropagation();
-    sendVideo(button, () => resolveThumbVideo(host), e.shiftKey);
+    sendVideo(button, getVideo, e.shiftKey);
   });
-  host.appendChild(button);
+  return button;
 }
 
 // Function to process all video thumbnails on the page
@@ -829,8 +847,8 @@ function addButtonToEndscreenVideo(videoElement) {
 
     // Check API key validity first
     safeRuntimeSendMessage({ action: 'checkApiKeyValid' }, (response) => {
-      if (!response || (response.error && response.success === false)) {
-        showEmbedNotification('Extension error: ' + (response?.error || 'Unknown error'), 'error');
+      if (!response) {
+        showEmbedNotification('Could not reach Y2W. Reload the page and try again.', 'error');
         button.classList.remove('processing');
         return;
       }
@@ -1134,6 +1152,7 @@ function setupThumbnailObserver() {
       return el && !el.closest(`${YT_SELECTORS.player}, [class*="w2g-"]`);
     });
     if (!relevant) return;
+    addButtonToPreview(); // no debounce: it is under the pointer already
     // Debounce processing to avoid excessive calls
     clearTimeout(thumbnailObserver.timeout);
     thumbnailObserver.timeout = setTimeout(processVideoThumbnails, 300);

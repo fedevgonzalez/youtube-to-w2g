@@ -88,12 +88,14 @@ const BEFORE = {
   player: '#movie_player, .html5-video-player',
   observeRoot: '#content, #page-manager, body'
 };
+// Added since then
+const ADDED = { preview: 'ytd-video-preview' };
 
-test('the module holds exactly the selectors of ed95cd1, in the same order', () => {
+test('the module holds exactly the selectors of ed95cd1, in the same order, plus the ones added since', () => {
   const s = loadSelectors();
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b); // arrays come from another vm realm
-  assert.deepEqual(Object.keys(s).sort(), Object.keys(BEFORE).sort(), 'same keys');
-  for (const [name, value] of Object.entries(BEFORE)) {
+  assert.deepEqual(Object.keys(s).sort(), Object.keys({ ...BEFORE, ...ADDED }).sort(), 'same keys');
+  for (const [name, value] of Object.entries({ ...BEFORE, ...ADDED })) {
     assert.ok(same(s[name], value), name);
   }
 });
