@@ -96,13 +96,16 @@ if (isExtensionValid()) {
   }
 }
 
+// The two page addresses with a full player: /watch?v=ID and, for shared live streams, /live/ID
+const isVideoPage = () => /^\/(watch$|live\/)/.test(window.location.pathname);
+
 /**
  * Extracts the current YouTube video URL from the page
  * @returns {string|null} The full YouTube video URL or null if not on a video page
  */
 function getCurrentVideoUrl() {
   const urlParams = new URLSearchParams(window.location.search);
-  const videoId = urlParams.get('v');
+  const videoId = urlParams.get('v') || window.location.pathname.match(/^\/live\/([\w-]{11})/)?.[1];
   if (videoId) {
     return `https://www.youtube.com/watch?v=${videoId}`;
   }
@@ -456,7 +459,11 @@ const NotificationManager = {
   },
 
   updatePositions() {
-    let currentBottom = this.BASE_BOTTOM;
+    // Full screen, theater mode or a short window put the player bar where the notices go: they stack above
+    // the button instead of covering it (the pointer resting there would also keep them open forever)
+    const bar = w2gButton?.isConnected ? w2gButton.getBoundingClientRect() : null;
+    const overBar = bar && bar.height && bar.top < window.innerHeight && bar.top > window.innerHeight - 220;
+    let currentBottom = overBar ? window.innerHeight - bar.top + this.SPACING : this.BASE_BOTTOM;
 
     this.notifications.forEach((notif, index) => {
       notif.element.style.bottom = `${currentBottom}px`;
@@ -554,8 +561,8 @@ function getVideoTitleFromContainer(container) {
   for (const selector of titleSelectors) {
     const element = container.querySelector(selector);
     if (element && !isChannelElement(element)) {
-      // #video-title aria-labels append duration/views; its text is the bare title
-      const bare = element.id.startsWith('video-title') && element.textContent?.trim();
+      // aria-labels of #video-title and of a card's heading append duration/views; their text is the bare title
+      const bare = (element.id.startsWith('video-title') || element.closest('h3')) && element.textContent?.trim();
       if (bare) return bare;
 
       // Get aria-label first (usually complete title)
@@ -596,11 +603,17 @@ function resolveThumbVideo(host) {
   const link = links.find(a => videoIdFromHref(a.href));
   if (!link) return {};
   const card = host.closest(YT_SELECTORS.card) || host.parentElement || host;
+  const id = videoIdFromHref(link.href);
+  // A playlist's cover has no title of its own: the same video is in the list, with its title
+  const twin = () => {
+    const other = [...document.querySelectorAll('a.w2g-thumb-host')].find(a => a !== link && videoIdFromHref(a.href) === id)?.closest(YT_SELECTORS.card);
+    return other && other !== card ? getVideoTitleFromContainer(other) : '';
+  };
   const title = getVideoTitleFromContainer(card) ||
     card.querySelector('h3')?.textContent.trim() ||
-    link.getAttribute('aria-label') || link.title || link.querySelector('img[alt]')?.alt || '';
+    link.getAttribute('aria-label') || link.title || link.querySelector('img[alt]')?.alt || twin();
   return {
-    videoUrl: `https://www.youtube.com/watch?v=${videoIdFromHref(link.href)}`,
+    videoUrl: `https://www.youtube.com/watch?v=${id}`,
     videoTitle: cleanVideoTitle(title)
   };
 }
@@ -657,7 +670,7 @@ function processVideoThumbnails() {
 // Function to inject the button into YouTube player
 function injectButton() {
   // Check if we're on a video page
-  if (!window.location.pathname.includes('/watch')) {
+  if (!isVideoPage()) {
     if (w2gButton) {
       w2gButton.remove();
       w2gButton = null;
@@ -787,9 +800,10 @@ function extractVideoIdFromEmbed(source) {
 function getEndscreenVideoTitle(element) {
   // Try various selectors for title in endscreen
   const titleSelectors = YT_SELECTORS.endscreenTitle;
+  const card = element.closest(YT_SELECTORS.endscreenCard) || element;
 
   for (const selector of titleSelectors) {
-    const titleEl = element.querySelector(selector);
+    const titleEl = card.querySelector(selector);
     if (titleEl && titleEl.textContent.trim()) {
       return titleEl.textContent.trim();
     }
@@ -1193,7 +1207,7 @@ function init() {
   // Set up mutation observer for YouTube's dynamic content
   const observer = new MutationObserver(() => {
     // Check if URL changed (YouTube is a single-page app)
-    if (window.location.pathname.includes('/watch')) {
+    if (isVideoPage()) {
       injectButton();
     } else if (w2gButton) {
       w2gButton.remove();

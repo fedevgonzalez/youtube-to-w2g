@@ -239,13 +239,21 @@ function handleSendToW2G(videoUrl, videoTitle, tabId = null) {
   return sendItems([{ url: videoUrl, title: videoTitle }], tabId);
 }
 
+// fetch() rejects only when there is no answer at all; its own message ("Failed to fetch") says nothing to a person
+function postToW2G(url, options) {
+  return fetch(url, options).catch((error) => {
+    console.error('W2G request failed:', error);
+    throw new Error('Could not reach Watch2Gether. Check your connection and try again.');
+  });
+}
+
 /**
  * POSTs items to a room's playlist (sync_update add_items).
  *
  * @returns {Promise<Response>}
  */
 function addItemsToRoom(apiKey, roomKey, items) {
-  return fetch(`https://api.w2g.tv/rooms/${roomKey}/playlists/current/playlist_items/sync_update`, {
+  return postToW2G(`https://api.w2g.tv/rooms/${roomKey}/playlists/current/playlist_items/sync_update`, {
     method: 'POST',
     headers: {
       'Accept': 'application/json',
@@ -313,7 +321,7 @@ async function sendItems(items, tabId = null) {
         share: items[0].url
       };
 
-      const createResponse = await fetch(createUrl, {
+      const createResponse = await postToW2G(createUrl, {
         method: 'POST',
         headers: {
           'Accept': 'application/json',
@@ -470,7 +478,7 @@ async function sendItems(items, tabId = null) {
 }
 
 /**
- * Normalizes any YouTube video URL (watch?v=, /shorts/, youtu.be/, /embed/)
+ * Normalizes any YouTube video URL (watch?v=, /shorts/, /live/, youtu.be/, /embed/)
  * to https://www.youtube.com/watch?v=ID. Returns null if it isn't one.
  */
 function canonicalVideoUrl(raw) {
@@ -480,7 +488,7 @@ function canonicalVideoUrl(raw) {
     if (u.hostname === 'youtu.be') {
       id = u.pathname.split('/')[1];
     } else if (/(^|\.)youtube\.com$/.test(u.hostname)) {
-      const m = u.pathname.match(/^\/(?:shorts|embed)\/([^/]+)/);
+      const m = u.pathname.match(/^\/(?:shorts|embed|live)\/([^/]+)/);
       id = m ? m[1] : (u.pathname === '/watch' ? u.searchParams.get('v') : null);
     }
     return id && /^[\w-]{11}$/.test(id) ? `https://www.youtube.com/watch?v=${id}` : null;
@@ -620,7 +628,7 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
   }
 });
 
-const VIDEO_PATTERNS = ['*://*.youtube.com/watch*', '*://*.youtube.com/shorts/*', '*://*.youtube.com/embed/*', '*://youtu.be/*'];
+const VIDEO_PATTERNS = ['*://*.youtube.com/watch*', '*://*.youtube.com/shorts/*', '*://*.youtube.com/embed/*', '*://*.youtube.com/live/*', '*://youtu.be/*'];
 
 chrome.runtime.onInstalled.addListener(() => {
   chrome.contextMenus.removeAll(() => {
