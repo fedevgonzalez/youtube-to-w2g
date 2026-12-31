@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.2] - 2026-12-30
+
+### Fixed
+- **The Y2W button stays visible while YouTube plays the animated preview.** In search results the preview covered the button within a fraction of a second, and the click opened the video instead of sending it
+- When Watch2Gether fails, or there is no connection, the notice says what to do instead of showing a technical message
+- Suggested videos beside the player are sent with their title only, without the duration at the end
+- In full screen and theater mode, the notice no longer covers the button and goes away by itself
+- The buttons on the videos YouTube suggests at the end are back in embedded players, after YouTube changed that screen
+- Live streams opened from a `youtube.com/live/` link get the button, the menu and the shortcuts
+- A double click no longer sends the video twice, and a short title is sent as it is
+- If Y2W does not answer, a notice says so instead of nothing happening
+- The saved room is kept when Watch2Gether refuses it and a new one cannot be created
+- Stricter handling of the API key
+- The first video of a playlist is sent with its title when clicked on the playlist's cover
+
+### Added
+- The popup links to the page where the W2G API key is created
+
 ## [1.3.1] - 2026-12-28
 
 ### Fixed

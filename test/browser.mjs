@@ -284,6 +284,42 @@ try {
       note('3 room: other notices on the page', 'INFO', got.filter(t => !/Video added/.test(t)).join(' | '));
     }
 
+    // 8. Animated preview: YouTube lays one <ytd-video-preview> over the card under the pointer. With the
+    // real mouse (clickCard forces its clicks), the button must still be there and send that card's video
+    {
+      const hosts = yt.locator('ytd-video-renderer a.w2g-thumb-host');
+      const results = [];
+      for (let i = 0; i < Math.min(await hosts.count(), 12) && results.length < 4; i++) {
+        const host = hosts.nth(i);
+        if (!(await host.isVisible().catch(() => false))) continue;
+        await yt.mouse.move(1275, 895);
+        await host.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+        await yt.waitForTimeout(1200);
+        const box = await host.boundingBox();
+        const spot = { x: box.x + 24, y: box.y + box.height - 24 }; // centre of the card's button
+        await yt.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        await yt.mouse.move(box.x + box.width / 2 + 5, box.y + box.height / 2 + 3, { steps: 3 });
+        const covered = await yt.waitForFunction(({ x, y }) => document.elementFromPoint(x, y)?.closest('ytd-video-preview'), spot, { timeout: 4000 }).then(() => true).catch(() => false);
+        if (!covered) continue; // no preview for this card: its own button was measured above
+        await yt.waitForTimeout(results.length % 2 ? 1500 : 0); // right away, and with the video already playing
+        const card = await host.evaluate((el) => ({ href: el.getAttribute('href'), title: (el.closest('#dismissible') || el.parentElement).querySelector('#video-title, h3')?.textContent.trim() }));
+        const before = (await notifs(yt)).length;
+        api.calls = [];
+        await yt.mouse.move(spot.x, spot.y, { steps: 6 });
+        const onButton = await yt.evaluate(({ x, y }) => { const b = document.elementFromPoint(x, y)?.closest('.w2g-thumbnail-button'); return !!b && +getComputedStyle(b).opacity > 0.9; }, spot);
+        if (onButton) { // a click that misses the button opens the video and ends the run
+          await yt.mouse.click(spot.x, spot.y);
+          await waitNotifs(yt, before + 1);
+        }
+        const item = api.calls[0]?.body?.add_items?.[0];
+        results.push({ ok: onButton && api.calls.length === 1 && item?.url === WATCH_URL(videoId(card.href)) && item?.title === card.title && yt.url().startsWith(SEARCH), onButton, sent: item?.url, title: item?.title, card });
+        await yt.waitForTimeout(500);
+      }
+      if (!results.length) note('8 preview', 'INCONCLUSIVE', 'YouTube showed no animated preview over the cards');
+      else check('8 preview: the button stays over the preview and sends that video', results.every(r => r.ok), `${results.filter(r => r.ok).length}/${results.length} ` + JSON.stringify(results.filter(r => !r.ok)));
+      await yt.mouse.move(1275, 895);
+    }
+
     // 5. Service worker stops and comes back: no repeated notices
     {
       const autoCopy = async () => (await notifs(yt)).filter(t => /Auto-copy/.test(t)).length;
@@ -338,20 +374,83 @@ try {
       await page.locator('#movie_player').first().hover({ position: { x: 300, y: 250 } }).catch(() => {});
       const sendBtn = page.locator('#w2g-send-button');
       check('6 video page: player button is visible with the pointer on the player', await sendBtn.isVisible(), await sendBtn.evaluate(el => `${getComputedStyle(el).display}/${getComputedStyle(el).visibility}/opacity=${getComputedStyle(el).opacity}`).catch(() => 'gone'));
+      // The bar fades in, and during an ad the ad's text is on top until it does: a person clicks what they can see
+      const onTop = await page.waitForFunction(() => { const b = document.querySelector('#w2g-send-button'); const r = b.getBoundingClientRect(); return b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); }, null, { timeout: 5000 }).then(() => true).catch(() => false);
+      check('6 video page: nothing covers the player button once the bar is shown', onTop, `ad=${await page.evaluate(() => !!document.querySelector('.ad-showing'))}`);
       await sendBtn.click({ force: true, timeout: 15000 });
       const got = (await waitNotifs(page, before + 1)).slice(before);
+      const buttonState = await sendBtn.evaluate((b) => { const r = b.getBoundingClientRect(); return `${b.className} on top: ${document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.className || 'nothing'} ad: ${!!document.querySelector('.ad-showing')}`; }).catch(() => 'gone');
       const pageTitles = await page.evaluate(() => ({
         h1: document.querySelector('h1.ytd-watch-metadata, #above-the-player h1')?.textContent.trim(),
         tab: document.title.replace(/ - YouTube$/, ''),
       }));
+      await page.waitForTimeout(2200); // the same video again within two seconds counts as a double click
       const before2 = (await notifs(page)).length;
       await sendBtn.click({ force: true, timeout: 15000 });
       const got2 = (await waitNotifs(page, before2 + 1)).slice(before2);
       const copiesOnPage = [...got, ...got2].filter(t => /Auto-copy/.test(t)).length;
       check('6 video page: a second send does not repeat the auto-copy notice (once per tab)', got2.some(t => /Video added/.test(t)) && copiesOnPage === 1, `second=${JSON.stringify(got2)} autoCopyNotices=${copiesOnPage}`);
       const item = api.calls[0]?.body?.add_items?.[0];
-      check('6 video page: player button sends the video', !!item && got.some(t => /Video added/.test(t)), got.join(' | '));
+      check('6 video page: player button sends the video', !!item && got.some(t => /Video added/.test(t)), `${got.join(' | ')} button=${buttonState}`);
       check('6 video page: title matches YouTube', !!item && (item.title === pageTitles.h1 || item.title === pageTitles.tab) && item.url === videoUrl, `sent=${item?.title} | h1=${pageTitles.h1} | tab=${pageTitles.tab} | url=${item?.url}`);
+
+      // 6. Suggested videos beside the player: the title must come without the duration YouTube appends for screen readers
+      for (const hl of ['es-419', 'en']) {
+        await page.goto(`${videoUrl}&hl=${hl}&persist_hl=1`, { waitUntil: 'domcontentloaded' });
+        await page.waitForSelector('#related a.w2g-thumb-host', { timeout: 20000 }).catch(() => {});
+        const hosts = page.locator('#related yt-lockup-view-model a.w2g-thumb-host');
+        const results = [];
+        for (let i = 0; i < Math.min(await hosts.count(), 4); i++) {
+          const card = await hosts.nth(i).evaluate((el) => ({ href: el.getAttribute('href'), title: el.closest('yt-lockup-view-model').querySelector('h3')?.textContent.trim() }));
+          api.calls = [];
+          await hosts.nth(i).locator('.w2g-thumbnail-button').evaluate((el) => el.click());
+          await page.waitForTimeout(900);
+          const item = api.calls[0]?.body?.add_items?.[0];
+          results.push({ ok: !!card.title && item?.title === card.title && item?.url === WATCH_URL(videoId(card.href)), sent: item?.title, card });
+        }
+        if (!results.length) note(`6 side column (${hl})`, 'INCONCLUSIVE', 'YouTube showed no suggested videos');
+        else check(`6 side column (${hl}): bare titles`, results.every(r => r.ok), JSON.stringify(results.filter(r => !r.ok)));
+      }
+
+      // 6. Full screen: the notice must not cover the button just clicked, nor stay open under the resting pointer
+      {
+        await page.goto(videoUrl, { waitUntil: 'domcontentloaded' });
+        await page.waitForSelector('#w2g-send-button', { timeout: 15000 }).catch(() => {});
+        await page.waitForTimeout(3000);
+        await page.keyboard.press('f');
+        await page.waitForTimeout(2000);
+        if (!await page.evaluate(() => !!document.fullscreenElement)) note('6 full screen', 'INCONCLUSIVE', 'the player did not go full screen');
+        else {
+          await page.mouse.move(640, 400);
+          await page.mouse.move(660, 420, { steps: 4 });
+          const box = await page.locator('#w2g-send-button').boundingBox();
+          const spot = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+          await page.mouse.move(spot.x, spot.y, { steps: 5 });
+          await page.mouse.click(spot.x, spot.y);
+          await page.waitForTimeout(1500);
+          const covered = await page.evaluate(({ x, y }) => ({ notices: document.querySelectorAll('.w2g-notification').length, over: !!document.elementFromPoint(x, y)?.closest('.w2g-notification') }), spot);
+          await page.waitForTimeout(6000);
+          const left = await page.locator('.w2g-notification').count();
+          check('6 full screen: the notice shows, leaves the button free and goes away', covered.notices > 0 && !covered.over && left === 0, JSON.stringify({ covered, left }));
+          await page.keyboard.press('f');
+        }
+      }
+
+      // 6. A live stream shared as youtube.com/live/ID stays at that address: it needs the button too
+      {
+        await page.goto('https://www.youtube.com/results?search_query=lofi+radio&sp=EgJAAQ%253D%253D', { waitUntil: 'domcontentloaded' });
+        await page.waitForSelector('ytd-video-renderer a[href*="/watch?v="]', { timeout: 15000 }).catch(() => {});
+        const liveId = videoId(await page.evaluate(() => document.querySelector('ytd-video-renderer a[href*="/watch?v="]')?.getAttribute('href')));
+        if (liveId) await page.goto(`https://www.youtube.com/live/${liveId}`, { waitUntil: 'domcontentloaded' });
+        await page.waitForTimeout(5000);
+        if (!liveId || !page.url().includes('/live/')) note('6 live page', 'INCONCLUSIVE', `no live stream at /live/: ${page.url()}`);
+        else {
+          api.calls = [];
+          await page.locator('#w2g-send-button').evaluate((el) => el.click(), null, { timeout: 5000 }).catch(() => {});
+          await page.waitForTimeout(1200);
+          check('6 live page: the player button sends the stream', api.calls[0]?.body?.add_items?.[0]?.url === WATCH_URL(liveId), JSON.stringify(api.calls[0]?.body?.add_items));
+        }
+      }
       await page.close();
 
       // 7. End screen: the extension adds these buttons only inside an embedded player (video site with a
@@ -365,6 +464,7 @@ try {
       await shorts.goto(EMBED_SEARCH, { waitUntil: 'domcontentloaded' });
       await shorts.waitForTimeout(4000);
       const candidateIds = [...new Set([
+        'https://www.youtube.com/watch?v=jNQXAC9IVRw', // "Me at the zoo": 19 s, always embeddable
         ...await shorts.evaluate(() => [...document.querySelectorAll('a[href*="/shorts/"]')].map(a => a.getAttribute('href'))),
         ...await shorts.evaluate(() => [...document.querySelectorAll('a[href*="/watch?v="]')].map(a => a.getAttribute('href'))),
       ].map(videoId).filter(Boolean))].slice(0, 12);
@@ -383,7 +483,7 @@ try {
           end = await frame.evaluate((max) => new Promise((resolve) => {
             const state = (why) => {
               const v = document.querySelector('video'); // may be gone by then
-              resolve({ why, ended: !!v && v.ended, t: v ? Math.round(v.currentTime) : null, dur: v && isFinite(v.duration) ? Math.round(v.duration) : null, endMode: !!document.querySelector('.html5-video-player.ended-mode'), endscreen: document.querySelectorAll('.ytp-videowall-still, .ytp-endscreen-element, .ytp-ce-element').length, buttons: document.querySelectorAll('.w2g-endscreen-button').length });
+              resolve({ why, ended: !!v && v.ended, t: v ? Math.round(v.currentTime) : null, dur: v && isFinite(v.duration) ? Math.round(v.duration) : null, endMode: !!document.querySelector('.html5-video-player.ended-mode'), endscreen: document.querySelectorAll('.ytp-videowall-still, .ytp-endscreen-element, .ytp-ce-element, ytm-endscreen-video-renderer').length, buttons: document.querySelectorAll('.w2g-endscreen-button').length });
             };
             const v = document.querySelector('video');
             if (!v) return state('no <video>');
@@ -418,23 +518,28 @@ try {
           // YouTube drew the end screen and no card got a button: what this test exists to catch
           check('7 endscreen: end screen items get the Y2W buttons', false, `${end.endscreen} items, 0 buttons ${where}`);
         } else {
-          // the end screen was reached and has buttons: a click that sends nothing is a real failure
+          // the end screen was reached and has buttons: a click that sends nothing is a real failure.
+          // The new player keeps its suggestions behind a "More videos" button
+          await frame.getByText(/^(More videos|Más videos|Más vídeos)$/).first().click({ timeout: 3000 }).catch(() => {});
+          await site.waitForTimeout(1500);
           const wanted = await frame.evaluate(() => {
             const b = document.querySelector('.w2g-endscreen-button');
-            const still = b.closest('.ytp-videowall-still, .ytp-ce-video, .ytp-ce-element, .ytp-endscreen-element') || b.parentElement;
+            const still = b.closest('.ytp-videowall-still, .ytp-ce-video, .ytp-ce-element, .ytp-endscreen-element, ytm-endscreen-video-renderer') || b.parentElement;
             // data-video-id is the ID itself when it has eleven characters; anything else is a link or an image address
             const id = still.getAttribute('data-video-id');
             return /^[\w-]{11}$/.test(id || '') ? id : still.querySelector('a[href]')?.getAttribute('href') || still.querySelector('img')?.getAttribute('src') || '';
           });
           const expected = WATCH_URL(videoId(wanted));
           const endBtn = frame.locator('.w2g-endscreen-button').first();
-          const visible = await endBtn.isVisible().catch(() => false);
+          const visible = await endBtn.evaluate((b) => { const r = b.getBoundingClientRect(); return b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); }).catch(() => false);
+          const wantedTitle = await frame.evaluate(() => document.querySelector('ytm-endscreen-video-renderer .media-item-headline')?.textContent.trim());
           api.calls = [];
           const clickError = await endBtn.click({ force: true, timeout: 5000 }).then(() => '').catch(e => e.message.split('\n')[0]);
           for (let i = 0; i < 20 && !api.calls.some(c => c.body?.add_items); i++) await site.waitForTimeout(500);
           const sent = api.calls.map(c => c.body?.add_items?.[0]?.url).join(',');
-          const sentOk = !!sent && (!expected || sent === expected);
-          check('7 endscreen: the end screen button sends that video', visible && sentOk, `sent=${sent} expected=${expected || 'unknown'} visible=${visible} click=${clickError || 'ok'} ${where}`);
+          const sentTitle = api.calls.find(c => c.body?.add_items)?.body.add_items[0].title;
+          const sentOk = !!sent && (!expected || sent === expected) && (!wantedTitle || sentTitle === wantedTitle);
+          check('7 endscreen: the end screen button sends that video', visible && sentOk, `sent=${sent} title=${sentTitle} expected=${expected || 'unknown'} title=${wantedTitle} visible=${visible} click=${clickError || 'ok'} ${where}`);
         }
         await site.close();
       }

@@ -77,10 +77,10 @@ YouTube to Watch2Gether (Y2W) is a Chrome extension that seamlessly integrates w
 ## 🔑 Getting Watch2Gether Credentials
 
 ### API Key
-1. Visit [Watch2Gether API](https://www.watch2gether.com/api)
-2. Log in to your W2G account
-3. Navigate to the API section
-4. Generate or copy your API key
+1. Log in to your W2G account
+2. Open [Edit Profile](https://w2g.tv/en/account/edit_user/)
+3. At the bottom of the page, click **New**
+4. Copy your API key
 
 ### Room Access Key
 1. Create or join a W2G room

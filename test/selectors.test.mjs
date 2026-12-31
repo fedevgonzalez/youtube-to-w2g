@@ -88,12 +88,21 @@ const BEFORE = {
   player: '#movie_player, .html5-video-player',
   observeRoot: '#content, #page-manager, body'
 };
+// Added since then
+const ADDED = { preview: 'ytd-video-preview', endscreenCard: 'ytm-endscreen-video-renderer' };
+// Extended since then: YouTube's new embedded player (December 2026) draws its suggestions with other elements
+const EXTENDED = {
+  thumbLink: `${BEFORE.thumbLink}, a[href*="/live/"]`,
+  endscreenVideo: [...BEFORE.endscreenVideo, 'ytm-endscreen-video-renderer a.media-item-thumbnail-container'],
+  endscreenTitle: ['.media-item-headline', ...BEFORE.endscreenTitle],
+  endscreenVisible: `${BEFORE.endscreenVisible}, ytm-endscreen-video-renderer`
+};
 
-test('the module holds exactly the selectors of ed95cd1, in the same order', () => {
+test('the module holds exactly the selectors of ed95cd1, in the same order, plus the ones added since', () => {
   const s = loadSelectors();
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b); // arrays come from another vm realm
-  assert.deepEqual(Object.keys(s).sort(), Object.keys(BEFORE).sort(), 'same keys');
-  for (const [name, value] of Object.entries(BEFORE)) {
+  assert.deepEqual(Object.keys(s).sort(), Object.keys({ ...BEFORE, ...ADDED, ...EXTENDED }).sort(), 'same keys');
+  for (const [name, value] of Object.entries({ ...BEFORE, ...ADDED, ...EXTENDED })) {
     assert.ok(same(s[name], value), name);
   }
 });

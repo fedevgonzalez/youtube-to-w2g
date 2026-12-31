@@ -239,13 +239,22 @@ function handleSendToW2G(videoUrl, videoTitle, tabId = null) {
   return sendItems([{ url: videoUrl, title: videoTitle }], tabId);
 }
 
+// fetch() rejects only when there is no answer at all; its own message ("Failed to fetch") says nothing to a person
+// The key goes in the body, so a redirect is refused: it would be posted again to wherever it points
+function postToW2G(url, options) {
+  return fetch(url, { ...options, redirect: 'error' }).catch((error) => {
+    console.error('W2G request failed:', error);
+    throw new Error('Could not reach Watch2Gether. Check your connection and try again.');
+  });
+}
+
 /**
  * POSTs items to a room's playlist (sync_update add_items).
  *
  * @returns {Promise<Response>}
  */
 function addItemsToRoom(apiKey, roomKey, items) {
-  return fetch(`https://api.w2g.tv/rooms/${roomKey}/playlists/current/playlist_items/sync_update`, {
+  return postToW2G(`https://api.w2g.tv/rooms/${roomKey}/playlists/current/playlist_items/sync_update`, {
     method: 'POST',
     headers: {
       'Accept': 'application/json',
@@ -274,6 +283,18 @@ async function autoCopyRoomUrl(w2gUrl, tabId) {
   }
 }
 
+// The answer to a refused request, for the console and without the key in case it comes back in it
+async function logApiError(response, apiKey) {
+  console.error('API Error Response:', response.status, (await response.text()).replaceAll(apiKey, '***'));
+}
+
+// What the person reads when W2G answers with an error; the answer itself only goes to the console
+function apiErrorMessage(status) {
+  if (status === 429) return 'Too many videos sent to Watch2Gether. Wait a minute and try again.';
+  if (status >= 500) return 'Watch2Gether is not responding right now. Try again in a few minutes.';
+  return 'Watch2Gether did not accept the video. Check the room in the extension settings.';
+}
+
 /**
  * Sends one or more videos to Watch2Gether via API
  *
@@ -283,10 +304,11 @@ async function autoCopyRoomUrl(w2gUrl, tabId) {
  *
  * @param {Array<{url: string, title: string}>} items - Videos to send
  * @param {number|null} tabId - Tab used for one-time auto-copy notification
+ * @param {boolean} newRoom - Create a room even if one is saved (it refused the videos)
  * @returns {Promise<Object>} Result object with success status, count, `sent`
  *   (items delivered, in order - also on errors) and room URL/error message
  */
-async function sendItems(items, tabId = null) {
+async function sendItems(items, tabId = null, newRoom = false) {
   let sent = 0;
   try {
     // Get configuration from storage
@@ -299,14 +321,14 @@ async function sendItems(items, tabId = null) {
     let roomKey = config.roomKey;
 
     // If createNewRoom is enabled or no room key, create a new room
-    if (config.createNewRoom || !roomKey) {
+    if (config.createNewRoom || !roomKey || newRoom) {
       const createUrl = 'https://api.w2g.tv/rooms/create.json';
       const createBody = {
         w2g_api_key: config.apiKey,
         share: items[0].url
       };
 
-      const createResponse = await fetch(createUrl, {
+      const createResponse = await postToW2G(createUrl, {
         method: 'POST',
         headers: {
           'Accept': 'application/json',
@@ -316,8 +338,6 @@ async function sendItems(items, tabId = null) {
       });
 
       if (!createResponse.ok) {
-        const errorText = await createResponse.text();
-
         if (createResponse.status === 401 || createResponse.status === 403) {
           // Real request confirms the key itself is invalid - cache this
           // so checkApiKeyValid can surface it without another API call.
@@ -325,7 +345,8 @@ async function sendItems(items, tabId = null) {
           throw new Error('Invalid API key. Please check your API key in the extension settings.');
         }
 
-        throw new Error(`Failed to create room: ${createResponse.status} - ${errorText}`);
+        await logApiError(createResponse, config.apiKey);
+        throw new Error(apiErrorMessage(createResponse.status));
       }
 
       const roomData = await createResponse.json();
@@ -370,8 +391,7 @@ async function sendItems(items, tabId = null) {
       if (items.length > 1) {
         const restResponse = await addItemsToRoom(config.apiKey, roomKey, items.slice(1));
         if (!restResponse.ok) {
-          const errorText = await restResponse.text();
-          console.error('API Error Response:', restResponse.status, errorText);
+          await logApiError(restResponse, config.apiKey);
           return {
             success: false,
             error: `Room created with 1 of ${items.length} videos; ${items.length - 1} remain queued`,
@@ -398,8 +418,7 @@ async function sendItems(items, tabId = null) {
       const response = await addItemsToRoom(config.apiKey, roomKey, items);
 
       if (!response.ok) {
-        const errorText = await response.text();
-        console.error('API Error Response:', response.status, errorText);
+        await logApiError(response, config.apiKey);
 
         if (response.status === 401) {
           // Unauthorized: the key itself is invalid. Unlike 403 below, this
@@ -413,20 +432,12 @@ async function sendItems(items, tabId = null) {
           // Show notification explaining what happened
           await showNotification('Room access denied. Creating new room...', 'info');
 
-          // Clear the invalid room key and room info - but only if it is still
-          // the room that answered 403 (the user may have switched rooms meanwhile)
+          // The new room replaces the saved one only once it exists. If the user
+          // switched rooms meanwhile, the videos go to that one instead
           const current = await chrome.storage.sync.get(['roomKey']);
-          if (current.roomKey === roomKey) {
-            await chrome.storage.sync.set({
-              roomKey: '',
-              roomInfo: null
-            });
-          }
-
-          // Create new room with the videos
-          return sendItems(items, tabId);
+          return sendItems(items, tabId, current.roomKey === roomKey);
         }
-        throw new Error(`W2G API error: ${response.status} - ${errorText}`);
+        throw new Error(apiErrorMessage(response.status));
       }
 
       // Build room URL - always use short format with streamkey
@@ -462,7 +473,7 @@ async function sendItems(items, tabId = null) {
 }
 
 /**
- * Normalizes any YouTube video URL (watch?v=, /shorts/, youtu.be/, /embed/)
+ * Normalizes any YouTube video URL (watch?v=, /shorts/, /live/, youtu.be/, /embed/)
  * to https://www.youtube.com/watch?v=ID. Returns null if it isn't one.
  */
 function canonicalVideoUrl(raw) {
@@ -472,7 +483,7 @@ function canonicalVideoUrl(raw) {
     if (u.hostname === 'youtu.be') {
       id = u.pathname.split('/')[1];
     } else if (/(^|\.)youtube\.com$/.test(u.hostname)) {
-      const m = u.pathname.match(/^\/(?:shorts|embed)\/([^/]+)/);
+      const m = u.pathname.match(/^\/(?:shorts|embed|live)\/([^/]+)/);
       id = m ? m[1] : (u.pathname === '/watch' ? u.searchParams.get('v') : null);
     }
     return id && /^[\w-]{11}$/.test(id) ? `https://www.youtube.com/watch?v=${id}` : null;
@@ -612,7 +623,7 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
   }
 });
 
-const VIDEO_PATTERNS = ['*://*.youtube.com/watch*', '*://*.youtube.com/shorts/*', '*://*.youtube.com/embed/*', '*://youtu.be/*'];
+const VIDEO_PATTERNS = ['*://*.youtube.com/watch*', '*://*.youtube.com/shorts/*', '*://*.youtube.com/embed/*', '*://*.youtube.com/live/*', '*://youtu.be/*'];
 
 chrome.runtime.onInstalled.addListener(() => {
   chrome.contextMenus.removeAll(() => {

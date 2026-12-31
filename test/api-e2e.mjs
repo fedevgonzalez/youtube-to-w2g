@@ -39,6 +39,7 @@ const realFetch = globalThis.fetch;
 const fakeFetch = async (url, opts) => {
   const isCreate = url.endsWith('/rooms/create.json');
   const status = isCreate ? fake.create : (fake.syncSeq.length ? fake.syncSeq.shift() : fake.sync);
+  if (status === 'offline') throw new TypeError('Failed to fetch'); // what Chrome throws without a connection
   if (status !== 200) return new Response('fake error', { status });
   return isCreate
     ? new Response(JSON.stringify({ streamkey: 'fakekey' }), { status: 200, headers: { 'content-type': 'application/json' } })
@@ -191,6 +192,25 @@ await test('queueSend failing (500) keeps the queue', async () => {
   await send({ action: 'queueClear' });
   const empty = await send({ action: 'queueSend' });
   assert.equal(empty.success, false); assert.equal(calls.length, 2, 'empty queue must not call the API');
+});
+
+await test('W2G errors read as plain sentences, without the server answer', async () => {
+  for (const [settings, part] of [[{}, 'create'], [{ roomKey: 'fakekey' }, 'sync']]) {
+    for (const [status, text] of [[500, 'Watch2Gether is not responding right now. Try again in a few minutes.'], [429, 'Too many videos sent to Watch2Gether. Wait a minute and try again.'], [404, 'Watch2Gether did not accept the video. Check the room in the extension settings.'], ['offline', 'Could not reach Watch2Gether. Check your connection and try again.']]) {
+      await reset(settings);
+      forceFake = true; fake[part] = status;
+      const r = await send({ action: 'sendToW2G', videoUrl: V('aaaaaaaaaaa'), videoTitle: 't' });
+      assert.equal(r.success, false); assert.equal(r.error, text);
+    }
+  }
+});
+
+await test('a youtube.com/live/ link is the same video as its watch page', async () => {
+  await reset({ roomKey: 'fakekey' });
+  await send({ action: 'queueAdd', videoUrl: 'https://www.youtube.com/live/ccccccccccc?si=abc', videoTitle: 'L' });
+  eq(local.data.queue?.map((i) => i.url), [V('ccccccccccc')]);
+  listeners.installed();
+  assert.ok(menus.every((m) => (m.targetUrlPatterns || m.documentUrlPatterns).includes('*://*.youtube.com/live/*')));
 });
 
 await test('bad key -> error and validity cached false', async () => {

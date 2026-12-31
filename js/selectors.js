@@ -32,10 +32,13 @@ var YT_SELECTORS = Object.freeze({
   titleRetry: 'ytd-watch-metadata h1 yt-formatted-string, #title h1 yt-formatted-string',
 
   // Thumbnail discovery: anchors to a video that wrap the thumbnail media (home, search results, subscriptions)
-  thumbLink: 'a[href*="/watch"], a[href*="/shorts/"]',
+  thumbLink: 'a[href*="/watch"], a[href*="/shorts/"], a[href*="/live/"]',
   thumbMedia: 'img, yt-image, yt-thumbnail-view-model',
   // Never decorated: the player itself, its overlays (captions, ads) and the chrome around the content
   thumbExclude: '#movie_player, .html5-video-player, [class*="ytp-"], ytd-masthead, ytd-guide-renderer, ytd-channel-renderer, ytd-comments, ytd-comment-view-model, ytd-comment-thread-renderer, ytd-ad-slot-renderer, ytd-in-feed-ad-layout-renderer, ytd-display-ad-renderer, ytd-promoted-video-renderer, ytd-banner-promo-renderer',
+
+  // Animated preview: the single element YouTube lays over the card under the pointer, in a layer above every card
+  preview: 'ytd-video-preview',
 
   // Cards: the renderer that wraps a thumbnail, where its title is looked up
   card: 'yt-lockup-view-model, ytm-shorts-lockup-view-model, ytd-video-renderer, ytd-compact-video-renderer, ytd-rich-item-renderer, ytd-grid-video-renderer, ytd-playlist-video-renderer, ytd-playlist-panel-video-renderer, ytd-reel-item-renderer',
@@ -76,17 +79,21 @@ var YT_SELECTORS = Object.freeze({
     '.ytp-videowall-still',
     '.ytp-ce-video',
     '.ytp-ce-element[data-video-id]',
-    '.ytp-endscreen-element'
+    '.ytp-endscreen-element',
+    'ytm-endscreen-video-renderer a.media-item-thumbnail-container'
   ]),
   endscreenImage: '.ytp-videowall-still-image',
+  // New embedded player: the renderer around a suggestion, where its title is looked up
+  endscreenCard: 'ytm-endscreen-video-renderer',
   endscreenTitle: Object.freeze([
+    '.media-item-headline',
     '.ytp-videowall-still-info-title',
     '.ytp-ce-video-title',
     '.ytp-ce-element-title',
     '[class*="title"]'
   ]),
   // The endscreen container, whose presence / visibility triggers the processing
-  endscreenVisible: '.ytp-endscreen-content, .ytp-ce-element',
+  endscreenVisible: '.ytp-endscreen-content, .ytp-ce-element, ytm-endscreen-video-renderer',
   endscreenContent: '.ytp-endscreen-content',
 
   // Navigation: page root that is observed for thumbnails appearing on SPA navigation
