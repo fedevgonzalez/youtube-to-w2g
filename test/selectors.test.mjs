@@ -92,6 +92,7 @@ const BEFORE = {
 const ADDED = { preview: 'ytd-video-preview', endscreenCard: 'ytm-endscreen-video-renderer' };
 // Extended since then: YouTube's new embedded player (December 2026) draws its suggestions with other elements
 const EXTENDED = {
+  thumbLink: `${BEFORE.thumbLink}, a[href*="/live/"]`,
   endscreenVideo: [...BEFORE.endscreenVideo, 'ytm-endscreen-video-renderer a.media-item-thumbnail-container'],
   endscreenTitle: ['.media-item-headline', ...BEFORE.endscreenTitle],
   endscreenVisible: `${BEFORE.endscreenVisible}, ytm-endscreen-video-renderer`

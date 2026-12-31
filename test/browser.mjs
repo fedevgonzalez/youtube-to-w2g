@@ -384,6 +384,7 @@ try {
         h1: document.querySelector('h1.ytd-watch-metadata, #above-the-player h1')?.textContent.trim(),
         tab: document.title.replace(/ - YouTube$/, ''),
       }));
+      await page.waitForTimeout(2200); // the same video again within two seconds counts as a double click
       const before2 = (await notifs(page)).length;
       await sendBtn.click({ force: true, timeout: 15000 });
       const got2 = (await waitNotifs(page, before2 + 1)).slice(before2);

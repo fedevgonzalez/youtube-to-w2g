@@ -240,8 +240,9 @@ function handleSendToW2G(videoUrl, videoTitle, tabId = null) {
 }
 
 // fetch() rejects only when there is no answer at all; its own message ("Failed to fetch") says nothing to a person
+// The key goes in the body, so a redirect is refused: it would be posted again to wherever it points
 function postToW2G(url, options) {
-  return fetch(url, options).catch((error) => {
+  return fetch(url, { ...options, redirect: 'error' }).catch((error) => {
     console.error('W2G request failed:', error);
     throw new Error('Could not reach Watch2Gether. Check your connection and try again.');
   });
@@ -282,6 +283,11 @@ async function autoCopyRoomUrl(w2gUrl, tabId) {
   }
 }
 
+// The answer to a refused request, for the console and without the key in case it comes back in it
+async function logApiError(response, apiKey) {
+  console.error('API Error Response:', response.status, (await response.text()).replaceAll(apiKey, '***'));
+}
+
 // What the person reads when W2G answers with an error; the answer itself only goes to the console
 function apiErrorMessage(status) {
   if (status === 429) return 'Too many videos sent to Watch2Gether. Wait a minute and try again.';
@@ -298,10 +304,11 @@ function apiErrorMessage(status) {
  *
  * @param {Array<{url: string, title: string}>} items - Videos to send
  * @param {number|null} tabId - Tab used for one-time auto-copy notification
+ * @param {boolean} newRoom - Create a room even if one is saved (it refused the videos)
  * @returns {Promise<Object>} Result object with success status, count, `sent`
  *   (items delivered, in order - also on errors) and room URL/error message
  */
-async function sendItems(items, tabId = null) {
+async function sendItems(items, tabId = null, newRoom = false) {
   let sent = 0;
   try {
     // Get configuration from storage
@@ -314,7 +321,7 @@ async function sendItems(items, tabId = null) {
     let roomKey = config.roomKey;
 
     // If createNewRoom is enabled or no room key, create a new room
-    if (config.createNewRoom || !roomKey) {
+    if (config.createNewRoom || !roomKey || newRoom) {
       const createUrl = 'https://api.w2g.tv/rooms/create.json';
       const createBody = {
         w2g_api_key: config.apiKey,
@@ -331,8 +338,6 @@ async function sendItems(items, tabId = null) {
       });
 
       if (!createResponse.ok) {
-        const errorText = await createResponse.text();
-
         if (createResponse.status === 401 || createResponse.status === 403) {
           // Real request confirms the key itself is invalid - cache this
           // so checkApiKeyValid can surface it without another API call.
@@ -340,7 +345,7 @@ async function sendItems(items, tabId = null) {
           throw new Error('Invalid API key. Please check your API key in the extension settings.');
         }
 
-        console.error('API Error Response:', createResponse.status, errorText);
+        await logApiError(createResponse, config.apiKey);
         throw new Error(apiErrorMessage(createResponse.status));
       }
 
@@ -386,8 +391,7 @@ async function sendItems(items, tabId = null) {
       if (items.length > 1) {
         const restResponse = await addItemsToRoom(config.apiKey, roomKey, items.slice(1));
         if (!restResponse.ok) {
-          const errorText = await restResponse.text();
-          console.error('API Error Response:', restResponse.status, errorText);
+          await logApiError(restResponse, config.apiKey);
           return {
             success: false,
             error: `Room created with 1 of ${items.length} videos; ${items.length - 1} remain queued`,
@@ -414,8 +418,7 @@ async function sendItems(items, tabId = null) {
       const response = await addItemsToRoom(config.apiKey, roomKey, items);
 
       if (!response.ok) {
-        const errorText = await response.text();
-        console.error('API Error Response:', response.status, errorText);
+        await logApiError(response, config.apiKey);
 
         if (response.status === 401) {
           // Unauthorized: the key itself is invalid. Unlike 403 below, this
@@ -429,18 +432,10 @@ async function sendItems(items, tabId = null) {
           // Show notification explaining what happened
           await showNotification('Room access denied. Creating new room...', 'info');
 
-          // Clear the invalid room key and room info - but only if it is still
-          // the room that answered 403 (the user may have switched rooms meanwhile)
+          // The new room replaces the saved one only once it exists. If the user
+          // switched rooms meanwhile, the videos go to that one instead
           const current = await chrome.storage.sync.get(['roomKey']);
-          if (current.roomKey === roomKey) {
-            await chrome.storage.sync.set({
-              roomKey: '',
-              roomInfo: null
-            });
-          }
-
-          // Create new room with the videos
-          return sendItems(items, tabId);
+          return sendItems(items, tabId, current.roomKey === roomKey);
         }
         throw new Error(apiErrorMessage(response.status));
       }

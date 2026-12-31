@@ -32,7 +32,7 @@ var YT_SELECTORS = Object.freeze({
   titleRetry: 'ytd-watch-metadata h1 yt-formatted-string, #title h1 yt-formatted-string',
 
   // Thumbnail discovery: anchors to a video that wrap the thumbnail media (home, search results, subscriptions)
-  thumbLink: 'a[href*="/watch"], a[href*="/shorts/"]',
+  thumbLink: 'a[href*="/watch"], a[href*="/shorts/"], a[href*="/live/"]',
   thumbMedia: 'img, yt-image, yt-thumbnail-view-model',
   // Never decorated: the player itself, its overlays (captions, ads) and the chrome around the content
   thumbExclude: '#movie_player, .html5-video-player, [class*="ytp-"], ytd-masthead, ytd-guide-renderer, ytd-channel-renderer, ytd-comments, ytd-comment-view-model, ytd-comment-thread-renderer, ytd-ad-slot-renderer, ytd-in-feed-ad-layout-renderer, ytd-display-ad-renderer, ytd-promoted-video-renderer, ytd-banner-promo-renderer',

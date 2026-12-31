@@ -12,6 +12,7 @@
 
 let w2gButton = null;
 let sending = false; // one plain send in flight at a time (avoids two rooms being created)
+let justSent = null; // the video sent in the last two seconds: a double click must not send it again
 let thumbnailObserver = null;
 let endscreenObserver = null;
 let isEmbeddedPlayer = false;
@@ -97,15 +98,22 @@ if (isExtensionValid()) {
 }
 
 // The two page addresses with a full player: /watch?v=ID and, for shared live streams, /live/ID
-const isVideoPage = () => /^\/(watch$|live\/)/.test(window.location.pathname);
+function isVideoPage() {
+  return window.location.pathname === '/watch' || !!liveVideoId(window.location.pathname);
+}
+
+// Video id of a /live/ID path, else null
+function liveVideoId(pathname) {
+  return pathname.match(/^\/live\/([\w-]{11})\/?$/)?.[1] || null;
+}
 
 /**
  * Extracts the current YouTube video URL from the page
  * @returns {string|null} The full YouTube video URL or null if not on a video page
  */
 function getCurrentVideoUrl() {
-  const urlParams = new URLSearchParams(window.location.search);
-  const videoId = urlParams.get('v') || window.location.pathname.match(/^\/live\/([\w-]{11})/)?.[1];
+  const { pathname, search } = window.location;
+  const videoId = pathname.startsWith('/live/') ? liveVideoId(pathname) : new URLSearchParams(search).get('v');
   if (videoId) {
     return `https://www.youtube.com/watch?v=${videoId}`;
   }
@@ -120,9 +128,10 @@ function getCurrentVideoUrl() {
  * to detect and filter out non-video-title content.
  * 
  * @param {string} title - The raw title text extracted from YouTube
+ * @param {boolean} own - The title comes from the video's own card: it is kept however short it is
  * @returns {string} A cleaned title or 'YouTube Video' as fallback
  */
-function cleanVideoTitle(title) {
+function cleanVideoTitle(title, own = false) {
   if (!title) return 'YouTube Video';
   
   // Remove common suffixes
@@ -157,7 +166,7 @@ function cleanVideoTitle(title) {
   }
   
   // Additional check: if title is too short (likely just a channel name)
-  if (cleanTitle.length < 5 && !cleanTitle.includes(' ')) {
+  if (!own && cleanTitle.length < 5 && !cleanTitle.includes(' ')) {
     return 'YouTube Video';
   }
   
@@ -227,6 +236,7 @@ function sendVideo(button, getVideo, queue) {
     showNotification('Could not get video URL', 'error');
     return;
   }
+  if (!queue && videoUrl === justSent) return;
   const flash = (cls) => {
     button.classList.add(cls);
     setTimeout(() => button.classList.remove(cls), 2000);
@@ -253,10 +263,16 @@ function sendVideo(button, getVideo, queue) {
     sending = false;
     button.classList.remove('processing');
   };
-  setTimeout(done, 30000); // failsafe: a service worker that never answers must not lock every button
+  // Failsafe: a service worker that never answers must not lock every button
+  setTimeout(() => {
+    if (finished) return;
+    done();
+    showNotification('Y2W is taking too long. Check the room before sending the video again.', 'error');
+  }, 30000);
 
   // First check if API key is valid
   safeRuntimeSendMessage({ action: 'checkApiKeyValid' }, (response) => {
+    if (finished) return; // too late: the notice already told the person to check the room
     if (!response || (response.error && response.success === false)) {
       console.error('[Y2W] Extension error:', response?.error);
       showNotification(response?.error || 'Could not reach Y2W. Reload the page and try again.', 'error');
@@ -275,6 +291,7 @@ function sendVideo(button, getVideo, queue) {
     }
 
     safeRuntimeSendMessage({ action: 'sendToW2G', videoUrl, videoTitle }, (response) => {
+      if (finished) return;
       if (!response) {
         showNotification('Could not reach Y2W. Reload the page and try again.', 'error');
       } else if (response.success) {
@@ -288,6 +305,8 @@ function sendVideo(button, getVideo, queue) {
         }
         showNotification(message, 'success', !!response.roomUrl);
         flash('success');
+        justSent = videoUrl;
+        setTimeout(() => { if (justSent === videoUrl) justSent = null; }, 2000);
       } else {
         showNotification(response.error || 'Failed to add video', 'error');
       }
@@ -565,16 +584,17 @@ function getVideoTitleFromContainer(container) {
       const bare = (element.id.startsWith('video-title') || element.closest('h3')) && element.textContent?.trim();
       if (bare) return bare;
 
+      // Any other element may be a control ("Play"), so its text goes through the title filter
       // Get aria-label first (usually complete title)
       const ariaLabel = element.getAttribute('aria-label');
       if (ariaLabel && !ariaLabel.toLowerCase().includes('channel')) {
-        return ariaLabel;
+        return cleanVideoTitle(ariaLabel);
       }
       
       // Fallback to text content
       const textContent = element.textContent?.trim();
       if (textContent && !textContent.toLowerCase().includes('channel')) {
-        return textContent;
+        return cleanVideoTitle(textContent);
       }
     }
   }
@@ -587,12 +607,13 @@ function getVideoTitleFromContainer(container) {
 // music.youtube.com and studio.youtube.com are also matched by the manifest but have no thumbnails to decorate
 const SKIP_THUMBNAILS = ['music.youtube.com', 'studio.youtube.com'].includes(location.hostname);
 
-// Video id of a /watch?v= or /shorts/ href, else null
+// Video id of a /watch?v=, /shorts/ or /live/ href, else null
 function videoIdFromHref(href) {
   try {
     const u = new URL(href, location.origin);
     if (u.pathname === '/watch') return u.searchParams.get('v');
     if (u.pathname.startsWith('/shorts/')) return u.pathname.split('/')[2] || null;
+    return liveVideoId(u.pathname);
   } catch (e) { /* invalid href */ }
   return null;
 }
@@ -609,12 +630,13 @@ function resolveThumbVideo(host) {
     const other = [...document.querySelectorAll('a.w2g-thumb-host')].find(a => a !== link && videoIdFromHref(a.href) === id)?.closest(YT_SELECTORS.card);
     return other && other !== card ? getVideoTitleFromContainer(other) : '';
   };
-  const title = getVideoTitleFromContainer(card) ||
+  const own = getVideoTitleFromContainer(card);
+  const title = own ||
     card.querySelector('h3')?.textContent.trim() ||
     link.getAttribute('aria-label') || link.title || link.querySelector('img[alt]')?.alt || twin();
   return {
     videoUrl: `https://www.youtube.com/watch?v=${id}`,
-    videoTitle: cleanVideoTitle(title)
+    videoTitle: cleanVideoTitle(title, !!own)
   };
 }
 
@@ -861,8 +883,8 @@ function addButtonToEndscreenVideo(videoElement) {
 
     // Check API key validity first
     safeRuntimeSendMessage({ action: 'checkApiKeyValid' }, (response) => {
-      if (!response) {
-        showEmbedNotification('Could not reach Y2W. Reload the page and try again.', 'error');
+      if (!response || (response.error && response.success === false)) {
+        showEmbedNotification(response?.error || 'Could not reach Y2W. Reload the page and try again.', 'error');
         button.classList.remove('processing');
         return;
       }
