@@ -11,8 +11,9 @@
  */
 
 let w2gButton = null;
-let sending = false; // one plain send in flight at a time (avoids two rooms being created)
-let justSent = null; // the video sent in the last two seconds: a double click must not send it again
+const pending = new Map(); // video address -> its button, from the click to the answer: the service worker sends them in order
+const justSent = new Set(); // videos answered a moment ago: a double click must not send them again
+let several = false; // more than one on the way: each notice says which video it is about
 let thumbnailObserver = null;
 let endscreenObserver = null;
 let isEmbeddedPlayer = false;
@@ -229,14 +230,12 @@ function getVideoTitle() {
 // Sends (or, with queue=true, enqueues) a video. getVideo() is called at click
 // time and returns {videoUrl, videoTitle}. Shared by thumbnail and player-bar buttons.
 function sendVideo(button, getVideo, queue) {
-  if (button.classList.contains('processing')) return;
-  if (sending && !queue) return;
   const { videoUrl, videoTitle } = getVideo();
   if (!videoUrl) {
     showNotification('Could not get video URL', 'error');
     return;
   }
-  if (!queue && videoUrl === justSent) return;
+  if (!queue && (pending.has(videoUrl) || justSent.has(videoUrl))) return;
   const flash = (cls) => {
     button.classList.add(cls);
     setTimeout(() => button.classList.remove(cls), 2000);
@@ -254,35 +253,48 @@ function sendVideo(button, getVideo, queue) {
     return;
   }
 
-  sending = true;
+  if (pending.size) several = true;
+  pending.set(videoUrl, button);
   button.classList.add('processing');
   let finished = false;
-  const done = () => {
-    if (finished) return; // the failsafe below must not release a newer send
+  const done = (ok) => {
     finished = true;
-    sending = false;
-    button.classList.remove('processing');
+    pending.delete(videoUrl);
+    justSent.add(videoUrl);
+    setTimeout(() => justSent.delete(videoUrl), ok ? 2000 : 500);
+    if (!pending.size) several = false;
+    // The preview shares one button between cards: it is busy until its last video is answered
+    if (![...pending.values()].includes(button)) button.classList.remove('processing');
   };
-  // Failsafe: a service worker that never answers must not lock every button
-  setTimeout(() => {
+  const say = (message, ...rest) => showNotification(several ? `${videoTitle}: ${message}` : message, ...rest);
+  // Failsafe: a service worker that never answers must not lock the button. One that says the video is still
+  // in line, behind others from any tab, gets more time: it has its own limit for each
+  const watch = () => setTimeout(() => {
     if (finished) return;
-    done();
-    showNotification('Y2W is taking too long. Check the room before sending the video again.', 'error');
+    let inLine = false;
+    safeRuntimeSendMessage({ action: 'isSending', videoUrl }, (response) => { inLine = !!response?.sending; });
+    setTimeout(() => {
+      if (finished) return;
+      if (inLine) return watch();
+      say('Y2W is taking too long. Check the room before sending the video again.', 'error');
+      done();
+    }, 1000);
   }, 30000);
+  watch();
 
   // First check if API key is valid
   safeRuntimeSendMessage({ action: 'checkApiKeyValid' }, (response) => {
     if (finished) return; // too late: the notice already told the person to check the room
     if (!response || (response.error && response.success === false)) {
       console.error('[Y2W] Extension error:', response?.error);
-      showNotification(response?.error || 'Could not reach Y2W. Reload the page and try again.', 'error');
+      say(response?.error || 'Could not reach Y2W. Reload the page and try again.', 'error');
       done();
       return;
     }
 
     if (!response.valid) {
       // No API key configured, or a previously invalid key - open popup
-      showNotification(response.hasApiKey
+      say(response.hasApiKey
         ? 'Your W2G API key is invalid. Please check it in the extension settings.'
         : 'Please configure your W2G API key', 'error');
       done();
@@ -293,7 +305,7 @@ function sendVideo(button, getVideo, queue) {
     safeRuntimeSendMessage({ action: 'sendToW2G', videoUrl, videoTitle }, (response) => {
       if (finished) return;
       if (!response) {
-        showNotification('Could not reach Y2W. Reload the page and try again.', 'error');
+        say('Could not reach Y2W. Reload the page and try again.', 'error');
       } else if (response.success) {
         let message;
         if (response.action === 'created_room') {
@@ -303,14 +315,12 @@ function sendVideo(button, getVideo, queue) {
         } else {
           message = 'Video added to W2G!';
         }
-        showNotification(message, 'success', !!response.roomUrl);
+        say(message, 'success', !!response.roomUrl);
         flash('success');
-        justSent = videoUrl;
-        setTimeout(() => { if (justSent === videoUrl) justSent = null; }, 2000);
       } else {
-        showNotification(response.error || 'Failed to add video', 'error');
+        say(response.error || 'Failed to add video', 'error');
       }
-      done();
+      done(response?.success);
     });
   });
 }
@@ -334,7 +344,7 @@ function createW2GButton() {
 // Unified Notification Manager - handles all notifications with proper stacking
 const NotificationManager = {
   notifications: [],
-  MAX_NOTIFICATIONS: 2,
+  MAX_NOTIFICATIONS: 4,
   BASE_BOTTOM: 20,
   SPACING: 12,
 
@@ -345,18 +355,11 @@ const NotificationManager = {
   },
 
   show(message, type = 'info', goToRoom = false) {
-    // Remove oldest if at capacity
+    // At capacity the oldest one goes, an error only if there is nothing else to remove
     if (this.notifications.length >= this.MAX_NOTIFICATIONS) {
-      const oldest = this.notifications[0];
-      if (!oldest.isHovered) {
-        this.remove(oldest);
-      } else if (this.notifications.length > 1) {
-        // Try to remove second oldest if first is hovered
-        const secondOldest = this.notifications[1];
-        if (!secondOldest.isHovered) {
-          this.remove(secondOldest);
-        }
-      }
+      const idle = this.notifications.filter((n) => !n.isHovered);
+      const oldest = idle.find((n) => n.type !== 'error') || idle[0];
+      if (oldest) this.remove(oldest);
     }
 
     this.create(message, type, goToRoom);
@@ -394,6 +397,7 @@ const NotificationManager = {
     // Create notification object
     const notif = {
       element: element,
+      type,
       isHovered: false,
       autoHideTimeout: null,
       height: 0

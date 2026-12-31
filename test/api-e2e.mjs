@@ -99,7 +99,7 @@ const chrome = {
 };
 
 vm.runInNewContext(fs.readFileSync(path.join(root, 'js/background.js'), 'utf8'), {
-  chrome, fetch: fetchMock, console: { log() {}, error() {}, warn() {} }, URL, setTimeout: fakeSetTimeout, clearTimeout: fakeClearTimeout, navigator: {},
+  chrome, fetch: fetchMock, console: { log() {}, error() {}, warn() {} }, URL, AbortSignal, setTimeout: fakeSetTimeout, clearTimeout: fakeClearTimeout, navigator: {},
 });
 
 const send = (m) => new Promise((r) => listeners.message(m, { tab: { id: 1 } }, r));
