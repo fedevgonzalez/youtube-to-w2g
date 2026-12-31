@@ -71,8 +71,8 @@ YouTube to Watch2Gether (Y2W) is a Chrome extension that seamlessly integrates w
 
 3. **Configure Your Credentials**
    - Click the Y2W extension icon in your toolbar
-   - Enter your Watch2Gether API key and Room Access Key
-   - Click **Save Configuration**
+   - Enter your Watch2Gether API key and click **Save**
+   - Your next video opens a new room unless you choose an existing one
 
 ## 🔑 Getting Watch2Gether Credentials
 
@@ -82,11 +82,8 @@ YouTube to Watch2Gether (Y2W) is a Chrome extension that seamlessly integrates w
 3. At the bottom of the page, click **New**
 4. Copy your API key
 
-### Room Access Key
-1. Create or join a W2G room
-2. Open the room settings
-3. Look for "Room Access Key" or "Room API Access"
-4. Copy the key
+### Use an existing room
+Open a W2G room with **Auto-sync** enabled or enter its stream key under **Settings** and click **Save**. Select a row in **Earlier rooms** to switch back. Settings also lets you change your key, enable **Quick Join** and customize shortcuts.
 
 > **Pro tip**: Keep these keys safer than your Netflix password. Seriously, don't share them!
 
@@ -98,6 +95,20 @@ Once installed and configured:
 2. Look for the **"Y2W"** button in the video player controls
 3. Click the button to instantly send the video to your Watch2Gether room
 4. The button will show a checkmark (✓) when successful
+
+Open Y2W to see the room and its first video. **Open room** takes you there. **Copy link** copies its address. Version 1.4.0 removed automatic copying and the scripting permission. Your saved rooms and settings stay in place.
+
+Shift+click a thumbnail to queue it. In the popup, remove individual videos with **×**, use **Clear queue**, or send the queue together. Missing titles are looked up via YouTube oEmbed without cookies. If the lookup fails or takes over three seconds, the title is "YouTube video".
+
+On Shorts, use **W2G** in the action column. Shift+click queues the current Short. A playlist cover sends its first video. To send the whole list, open the playlist and use the button under its header. Y2W loads up to 500 playable videos and sends 25 at a time. **Stop** lets the current request finish. Leaving the playlist also stops delivery.
+
+Use **Send the other…** to resume. Each paused playlist keeps its place while you navigate in the same YouTube tab. If loading stops before the total is known, Y2W reports **Stopped: 0 sent**. If the room changed, resuming starts a new send to the current room.
+
+If a reply is lost, check the room before choosing **They are there** or **Send them again**. Only retry is available when Y2W cannot confirm which room received the first request.
+
+After adding a single video to an existing room, **Play now** asks for confirmation. **Play for everyone** interrupts playback in the room that received the video.
+
+The browser keeps the queue and `roomNotes` locally. The notes record the first video and date for the current and recent rooms. An older room shows the first six characters of its key until you send it a video. See the [privacy policy](privacy-policy.md).
 
 ### Button States (aka The Button's Mood Ring)
 - **Normal**: Blue "Y2W" – Ready to party
@@ -140,13 +151,14 @@ youtube-to-w2g/
 
 ```bash
 npm install       # once, installs the test tooling (playwright)
+node --test test/*.test.mjs  # offline, including local pages in Playwright Chromium
 npm run smoke     # YouTube still gets the Y2W buttons; no click, no W2G call
 npm run browser   # loads YouTube for real and uses the extension in Chromium; Watch2Gether is faked, so nothing reaches it and no key is used
 npm run api       # background.js against fake answers, no network. With W2G_KEY set, the happy paths use the real W2G API and create temporary rooms on that account
 npm run zip       # the store package, built the same way every time
 ```
 
-The browser tests need network access to YouTube and load it. If YouTube shows a consent page or a bot check, or there are too few video cards, they stop with exit code 2 (not conclusive) instead of pretending nothing is wrong. The same code is used when the end screen of the embedded player could not be reached; video cards that get no Y2W button are a failure (exit code 1).
+The offline UI tests use Playwright's Chromium (`npx playwright install chromium` if missing). Only `npm run smoke` and `npm run browser` load YouTube pages. If YouTube shows a consent page or a bot check, or there are too few video cards, they stop with exit code 2 (not conclusive). The same code is used when the end screen of the embedded player could not be reached. Video cards that get no Y2W button are a failure (exit code 1).
 
 ## 🔧 Troubleshooting
 
@@ -159,7 +171,7 @@ The browser tests need network access to YouTube and load it. If YouTube shows a
 
 **"Configuration Missing" (aka you forgot to set it up):**
 - Click the extension icon and enter your credentials
-- Make sure both API Key and Room Access Key are saved
+- Save your W2G API key. The room stream key is optional.
 
 **"Failed to send" (the dreaded red button):**
 - Verify your credentials are correct
@@ -173,7 +185,7 @@ The browser tests need network access to YouTube and load it. If YouTube shows a
 ## 🗺️ Roadmap
 
 - [ ] Firefox support
-- [x] Multiple room support (recent rooms selector)
+- [x] Multiple room support (Earlier rooms)
 - [ ] Playlist support
 - [ ] Custom button positioning
 - [x] Keyboard shortcuts
@@ -183,7 +195,7 @@ The browser tests need network access to YouTube and load it. If YouTube shows a
 
 ## 🔌 API Reference
 
-The extension uses the Watch2Gether API v1:
+The worker creates a room with `POST /rooms/create.json` and the first video's address. Playlist batches use the add endpoint below with up to 25 items. Play now uses `POST /rooms/{roomKey}/sync_update` with `w2g_api_key` and `item_url` for the original room.
 
 **Endpoint**: `POST https://api.w2g.tv/rooms/{roomKey}/playlists/current/playlist_items/sync_update`
 
@@ -191,8 +203,7 @@ The extension uses the Watch2Gether API v1:
 ```json
 {
   "Accept": "application/json",
-  "Content-Type": "application/json",
-  "Authorization": "Bearer {apiKey}"
+  "Content-Type": "application/json"
 }
 ```
 

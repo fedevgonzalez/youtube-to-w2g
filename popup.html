@@ -3,93 +3,59 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Y2W - Settings</title>
+  <title>Y2W</title>
   <link rel="stylesheet" href="css/popup.css">
 </head>
 <body>
-  <div class="container">
-    <h1>
-      <img src="assets/icons/icon32.png" alt="Y2W" class="logo">
-      Y2W Settings
-    </h1>
-    
-    <div id="status" class="status"></div>
-
-    <div id="queueSection" class="queue-section" hidden>
-      <label>Queue</label>
-      <ul id="queueList" class="queue-list"></ul>
-      <div class="button-group">
-        <button type="button" id="queueSend" class="save-btn">Send all to W2G</button>
-        <button type="button" id="queueClear" class="test-btn">Clear</button>
+  <main id="mainView" hidden>
+    <header>
+      <h1 id="heading" tabindex="-1"></h1>
+      <p id="subtitle"></p>
+      <div id="roomActions" class="row" hidden>
+        <button id="openRoom" class="primary">Open room</button>
+        <button id="copyLink">Copy link</button>
       </div>
+    </header>
+
+    <section id="queueSection" hidden>
+      <div class="row">
+        <h2>Queue</h2>
+        <button id="queueClear" class="link">Clear queue</button>
+      </div>
+      <ul id="queueList"></ul>
+      <button id="queueSend" class="primary"></button>
+    </section>
+
+    <section id="earlier" hidden>
+      <h2>Earlier rooms</h2>
+      <div id="recentRooms"></div>
+    </section>
+  </main>
+
+  <form id="settingsForm" hidden>
+    <div class="row">
+      <h1 id="formTitle">W2G API key</h1>
+      <button type="button" id="back" class="link" hidden>Back</button>
     </div>
-
-    <form id="settingsForm">
-      <div class="form-group">
-        <label for="apiKey">W2G API Key</label>
-        <input type="password" id="apiKey" name="apiKey" placeholder="Your W2G API key" autocomplete="off" spellcheck="false">
-        <button type="button" id="toggleApiKey" class="reveal-btn" aria-controls="apiKey">Show key</button>
-        <div class="help-text"><a href="https://w2g.tv/en/account/edit_user/" target="_blank" rel="noopener">Get your API key</a>: at the bottom of the page, click New</div>
-      </div>
-      
-      <div class="form-group">
-        <label for="roomKey">Room Stream Key (Optional)</label>
-        <input type="text" id="roomKey" name="roomKey" placeholder="Leave empty to create new rooms">
-        <div class="help-text">If provided, tries to use existing room (must be member)</div>
-        <select id="recentRooms" aria-label="Recent rooms" hidden></select>
-      </div>
-
-      <div class="form-group">
-        <label class="toggle-label">
-          <span class="toggle-text">Auto-sync room from W2G URLs</span>
-          <input type="checkbox" id="autoSync" class="toggle-checkbox">
-          <span class="toggle-switch"></span>
-        </label>
-        <div class="help-text">Automatically extract room ID when visiting W2G URLs</div>
-      </div>
-
-      <div class="form-group">
-        <label class="toggle-label">
-          <span class="toggle-text">Auto-copy room URL</span>
-          <input type="checkbox" id="autoCopy" class="toggle-checkbox">
-          <span class="toggle-switch"></span>
-        </label>
-        <div class="help-text">Copy room URL to clipboard when video is added</div>
-      </div>
-
-      <div class="form-group">
-        <label class="toggle-label">
-          <span class="toggle-text">Quick Join W2G rooms</span>
-          <input type="checkbox" id="quickJoin" class="toggle-checkbox">
-          <span class="toggle-switch"></span>
-        </label>
-        <div class="help-text">Auto-click "Join the Room" when entering W2G rooms</div>
-      </div>
-
-      <div class="button-group">
-        <button type="submit" class="save-btn">Save Settings</button>
-      </div>
-    </form>
-
-    <div class="help-text">
-      Tip: Shift+click a thumbnail's Y2W button to queue it. Shortcuts: Alt+Shift+Y send, Alt+Shift+Q queue
-      (<a href="#" id="shortcutsLink">change</a>).
+    <p><a href="https://w2g.tv/en/account/edit_user/" target="_blank" rel="noopener">Get your API key</a> · Click New at the bottom</p>
+    <div class="row">
+      <input type="password" id="apiKey" name="apiKey" aria-label="W2G API key" placeholder="W2G API key" autocomplete="off" spellcheck="false">
+      <button type="button" id="toggleApiKey" class="reveal-btn" aria-controls="apiKey">Show key</button>
     </div>
-
-    <div class="instructions">
-      <h3>How to use Y2W:</h3>
-      <ol>
-        <li>Get your API key from Watch2Gether account settings</li>
-        <li>Save your API key in this extension</li>
-        <li>Click "Y2W" button on any YouTube video</li>
-        <li>The extension will create a new room or use your existing one</li>
-      </ol>
-      <p style="margin-top: 10px; font-size: 12px; color: #666;">
-        <strong>Note:</strong> If you provide a room key, you must be a member of that room for the API to work.
-      </p>
+    <div id="advanced" hidden>
+      <label>Room stream key (optional)
+        <input type="text" id="roomKey" name="roomKey" autocomplete="off" spellcheck="false">
+      </label>
+      <label class="row">Auto-sync room from W2G URLs <input type="checkbox" id="autoSync"></label>
+      <label class="row">Quick Join W2G rooms <input type="checkbox" id="quickJoin"></label>
+      <p>Alt+Shift+Y send · Alt+Shift+Q queue<br><a href="#" id="shortcutsLink">Change shortcuts</a></p>
     </div>
-  </div>
-  
+    <button type="submit" class="primary">Save</button>
+  </form>
+  <footer class="row">
+    <button id="settings" class="link">Settings</button>
+    <div id="status" role="status"></div>
+  </footer>
   <script src="js/popup.js"></script>
 </body>
 </html>

@@ -40,6 +40,21 @@ var YT_SELECTORS = Object.freeze({
   // Animated preview: the single element YouTube lays over the card under the pointer, in a layer above every card
   preview: 'ytd-video-preview',
 
+  // Playlist header, rows and continuation, then the action column of a Short
+  playlistActions: 'yt-flexible-actions-view-model, ytd-playlist-header-renderer .metadata-buttons-wrapper',
+  playlistPage: 'ytd-browse',
+  playlistRows: 'ytd-playlist-video-list-renderer',
+  playlistSection: '.ytSectionListRendererContents > yt-item-section-renderer > #contents',
+  playlistRow: 'yt-lockup-view-model, ytd-playlist-video-renderer',
+  playlistExclude: 'ytd-playlist-header-renderer, yt-page-header-renderer, ytd-playlist-sidebar-renderer, #secondary, ytd-playlist-panel-renderer',
+  unavailable: '[hidden], [disabled], [is-unplayable], [unplayable], [aria-disabled="true"], [aria-hidden="true"]',
+  continuation: 'ytd-continuation-item-renderer, yt-continuation-item-view-model',
+  cover: 'yt-lockup-view-model',
+  playlistPanel: 'ytd-playlist-panel-renderer, ytd-playlist-panel-video-renderer',
+  shortBar: 'reel-action-bar-view-model',
+  activeShort: 'ytd-reel-video-renderer[is-active]',
+  shortSave: ':scope > toggle-button-view-model',
+
   // Cards: the renderer that wraps a thumbnail, where its title is looked up
   card: 'yt-lockup-view-model, ytm-shorts-lockup-view-model, ytd-video-renderer, ytd-compact-video-renderer, ytd-rich-item-renderer, ytd-grid-video-renderer, ytd-playlist-video-renderer, ytd-playlist-panel-video-renderer, ytd-reel-item-renderer',
   cardTitle: Object.freeze([

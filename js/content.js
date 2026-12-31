@@ -15,6 +15,7 @@ const pending = new Map(); // video address -> its button, from the click to the
 const justSent = new Set(); // videos answered a moment ago: a double click must not send them again
 let several = false; // more than one on the way: each notice says which video it is about
 let thumbnailObserver = null;
+let pageObserver = null;
 let endscreenObserver = null;
 let isEmbeddedPlayer = false;
 
@@ -67,9 +68,8 @@ function safeRuntimeSendMessage(message, callback) {
       }
 
       if (chrome.runtime.lastError) {
-        console.error('[Y2W] Runtime error:', chrome.runtime.lastError);
         if (callback) {
-          callback({ success: false, error: chrome.runtime.lastError.message });
+          callback({ success: false, uncertain: true, error: 'Could not reach Y2W. Reload the page and try again.' });
         }
       } else if (callback) {
         callback(response);
@@ -78,9 +78,26 @@ function safeRuntimeSendMessage(message, callback) {
   } catch (e) {
     console.error('[Y2W] Failed to send message:', e);
     if (callback) {
-      callback({ success: false, error: e.message });
+      callback({ success: false, error: 'Could not reach Y2W. Reload the page and try again.' });
     }
   }
+}
+
+// Reloading the extension can drop an outstanding message without a callback.
+// Don't put a deadline on videos still waiting in the worker's shared line.
+function sendAndWatch(message, done) {
+  const reload = 'Could not reach Y2W. Reload the page and try again.';
+  if (!isExtensionValid()) return done({ error: reload });
+  const watch = setInterval(() => {
+    if (!isExtensionValid()) finish();
+  }, 500);
+  function finish(result) {
+    clearInterval(watch);
+    const disconnected = !isExtensionValid();
+    if (done) done(disconnected || !result ? { error: reload, uncertain: true, disconnected } : result);
+    done = null;
+  }
+  safeRuntimeSendMessage(message, finish);
 }
 
 // Listen for notification requests from background script
@@ -88,7 +105,7 @@ if (isExtensionValid()) {
   try {
     chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       if (request.action === 'showNotification') {
-        showNotification(request.message, request.type, request.goToRoom === true);
+        showNotification(request.message, request.type, request.goToRoom === true, request.canPlayNow && request.videoUrl, request.sendId);
         sendResponse({ success: true });
       }
       return true;
@@ -266,7 +283,8 @@ function sendVideo(button, getVideo, queue) {
     // The preview shares one button between cards: it is busy until its last video is answered
     if (![...pending.values()].includes(button)) button.classList.remove('processing');
   };
-  const say = (message, ...rest) => showNotification(several ? `${videoTitle}: ${message}` : message, ...rest);
+  let title = videoTitle;
+  const say = (message, ...rest) => showNotification(several && title ? `${title}: ${message}` : message, ...rest);
   // Failsafe: a service worker that never answers must not lock the button. One that says the video is still
   // in line, behind others from any tab, gets more time: it has its own limit for each
   const watch = () => setTimeout(() => {
@@ -304,6 +322,7 @@ function sendVideo(button, getVideo, queue) {
 
     safeRuntimeSendMessage({ action: 'sendToW2G', videoUrl, videoTitle }, (response) => {
       if (finished) return;
+      title = response?.title || videoTitle;
       if (!response) {
         say('Could not reach Y2W. Reload the page and try again.', 'error');
       } else if (response.success) {
@@ -315,7 +334,14 @@ function sendVideo(button, getVideo, queue) {
         } else {
           message = 'Video added to W2G!';
         }
-        say(message, 'success', !!response.roomUrl);
+        if (response.canPlayNow) {
+          const notice = showNotification('Added: ' + response.title, 'success', response.hasRoom, videoUrl, response.sendId);
+          if (document.activeElement === button && button.matches(':focus-visible')) {
+            notice.querySelector('button')?.focus({ preventScroll: true });
+          }
+        } else {
+          say(message, 'success', response.hasRoom);
+        }
         flash('success');
       } else {
         say(response.error || 'Failed to add video', 'error');
@@ -341,6 +367,23 @@ function createW2GButton() {
 }
 
 
+function actionButton(label, run, delay = 0) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = label;
+  if (delay) {
+    // Keep the replacement control focusable for keyboard users.
+    button.ariaDisabled = 'true';
+    setTimeout(() => { button.ariaDisabled = null; }, delay);
+  }
+  button.addEventListener('click', event => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (button.isConnected && button.ariaDisabled !== 'true' && event.detail < 2) run(button);
+  });
+  return button;
+}
+
 // Unified Notification Manager - handles all notifications with proper stacking
 const NotificationManager = {
   notifications: [],
@@ -354,18 +397,18 @@ const NotificationManager = {
     this.notifications = [];
   },
 
-  show(message, type = 'info', goToRoom = false) {
+  show(message, type = 'info', goToRoom = false, videoUrl, sendId) {
     // At capacity the oldest one goes, an error only if there is nothing else to remove
     if (this.notifications.length >= this.MAX_NOTIFICATIONS) {
-      const idle = this.notifications.filter((n) => !n.isHovered);
+      const idle = this.notifications.filter(n => !n.isHovered && !n.confirming && !n.element.matches(':focus-within'));
       const oldest = idle.find((n) => n.type !== 'error') || idle[0];
       if (oldest) this.remove(oldest);
     }
 
-    this.create(message, type, goToRoom);
+    return this.create(message, type, goToRoom, videoUrl, sendId);
   },
 
-  create(message, type, goToRoom) {
+  create(message, type, goToRoom, videoUrl, sendId) {
     // Create notification element
     const element = document.createElement('div');
     element.className = `w2g-notification ${type}`;
@@ -373,6 +416,7 @@ const NotificationManager = {
     // Create message
     const messageEl = document.createElement('div');
     messageEl.className = 'w2g-notification-message';
+    messageEl.setAttribute('role', 'status');
     messageEl.textContent = message;
     element.appendChild(messageEl);
 
@@ -382,15 +426,45 @@ const NotificationManager = {
       const buttonContainer = document.createElement('div');
       buttonContainer.className = 'w2g-notification-actions';
 
-      const button = document.createElement('button');
-      button.className = 'w2g-notification-button';
-      button.textContent = 'Go to Room';
-      button.addEventListener('click', () => {
-        handleGoToRoom();
-        this.remove(notif);
-      });
-
-      buttonContainer.appendChild(button);
+      if (videoUrl) element.classList.add('w2g-playable');
+      const actions = (text, ...buttons) => {
+        const focused = buttonContainer.contains(document.activeElement);
+        messageEl.textContent = text;
+        for (const b of buttons) b.className = 'w2g-notification-button';
+        buttonContainer.replaceChildren(...buttons);
+        if (!element.isConnected) return;
+        if (focused) buttons[0]?.focus({ preventScroll: true });
+        notif.height = element.offsetHeight;
+        this.updatePositions();
+        this.scheduleAutoHide(notif);
+      };
+      const original = () => {
+        const go = actionButton('Go to Room', button => {
+          button.disabled = true;
+          handleGoToRoom();
+          this.remove(notif);
+        });
+        actions(message, ...(videoUrl ? [actionButton('Play now', confirmPlay), go] : [go]));
+      };
+      const confirmPlay = () => {
+        notif.confirming = true;
+        const cancel = actionButton('Cancel', () => {
+          notif.confirming = false;
+          original();
+        });
+        const play = actionButton('Play for everyone', () => {
+          notif.playPending = true;
+          actions('Starting playback…');
+          sendAndWatch({ action: 'playNow', videoUrl, sendId }, result => {
+            notif.playPending = false;
+            notif.confirming = false;
+            if (!result?.success) element.classList.replace('success', 'error');
+            actions(result?.success ? 'Playing now in the room' : result?.error || 'Could not play the video.');
+          });
+        }, 600);
+        actions('This changes the video for everyone in the room.', cancel, play);
+      };
+      original();
       element.appendChild(buttonContainer);
     }
 
@@ -428,6 +502,8 @@ const NotificationManager = {
     document.body.appendChild(element);
 
     // Set up hover handlers
+    element.addEventListener('focusin', () => clearTimeout(notif.autoHideTimeout));
+    element.addEventListener('focusout', () => this.scheduleAutoHide(notif));
     element.addEventListener('mouseenter', () => {
       notif.isHovered = true;
       element.classList.add('persistent', 'hovered');
@@ -447,17 +523,19 @@ const NotificationManager = {
 
     // Start auto-hide timer
     this.scheduleAutoHide(notif);
+    return element;
   },
 
   scheduleAutoHide(notif) {
     clearTimeout(notif.autoHideTimeout);
+    if (notif.playPending) return;
     notif.autoHideTimeout = setTimeout(() => {
-      if (!notif.isHovered) {
+      if (!notif.isHovered && !notif.element.matches(':focus-within')) {
         this.remove(notif);
       } else {
         this.scheduleAutoHide(notif);
       }
-    }, 4000);
+    }, notif.confirming ? 10000 : 4000);
   },
 
   remove(notif) {
@@ -502,8 +580,8 @@ const NotificationManager = {
 NotificationManager.init();
 
 // Unified notification function - single entry point
-function showNotification(message, type = 'info', goToRoom = false) {
-  NotificationManager.show(message, type, goToRoom);
+function showNotification(message, type = 'info', goToRoom = false, videoUrl, sendId) {
+  return NotificationManager.show(message, type, goToRoom, videoUrl, sendId);
 }
 
 // Function to handle "Go to Room" button click
@@ -629,6 +707,11 @@ function resolveThumbVideo(host) {
   if (!link) return {};
   const card = host.closest(YT_SELECTORS.card) || host.parentElement || host;
   const id = videoIdFromHref(link.href);
+  // A cover's heading names the list. Let the worker resolve the first video's title.
+  if (new URL(link.href, location.origin).searchParams.has('list') && card.matches(YT_SELECTORS.cover) &&
+      !card.closest(YT_SELECTORS.playlistPanel) && (!playlistId() || card.closest(YT_SELECTORS.playlistExclude))) {
+    return { videoUrl: `https://www.youtube.com/watch?v=${id}`, videoTitle: '' };
+  }
   // A playlist's cover has no title of its own: the same video is in the list, with its title
   const twin = () => {
     const other = [...document.querySelectorAll('a.w2g-thumb-host')].find(a => a !== link && videoIdFromHref(a.href) === id)?.closest(YT_SELECTORS.card);
@@ -677,6 +760,7 @@ function createThumbnailButton(getVideo) {
   button.addEventListener('click', (e) => {
     e.preventDefault();
     e.stopPropagation();
+    if (e.detail > 1) return;
     sendVideo(button, getVideo, e.shiftKey);
   });
   return button;
@@ -691,6 +775,272 @@ function processVideoThumbnails() {
     if (!a.querySelector(YT_SELECTORS.thumbMedia) || a.querySelector('a[href]') || a.closest(YT_SELECTORS.thumbExclude)) return;
     addButtonToThumbnail(a);
   });
+}
+
+// The same column can survive several swipes. Read the URL only at click time.
+let shortButton;
+function updateShort() {
+  const id = () => location.pathname.match(/^\/shorts\/([\w-]{11})\/?$/)?.[1];
+  const bars = id() ? [...document.querySelectorAll(YT_SELECTORS.shortBar)].filter(visible) : [];
+  const bar = bars.find(b => b.closest(YT_SELECTORS.activeShort)) || bars.find(b => {
+    const rect = b.getBoundingClientRect();
+    return rect.bottom > 0 && rect.top < innerHeight;
+  });
+  if (!bar) {
+    shortButton?.remove();
+    shortButton = null;
+    return;
+  }
+  if (!shortButton) {
+    shortButton = createThumbnailButton(() => ({
+      videoUrl: id() && 'https://www.youtube.com/watch?v=' + id(), videoTitle: ''
+    }));
+    shortButton.className = 'w2g-short';
+    shortButton.append('W2G');
+  }
+  const save = bar.querySelector(YT_SELECTORS.shortSave);
+  const next = save ? save.nextElementSibling : bar.lastElementChild;
+  if (next !== shortButton && (shortButton.parentNode !== bar || shortButton.nextElementSibling !== next)) {
+    bar.insertBefore(shortButton, next);
+  }
+}
+
+function visible(el) {
+  const rect = el.getBoundingClientRect();
+  return rect.width > 0 && rect.height > 0 && getComputedStyle(el).visibility !== 'hidden';
+}
+
+function playlistId() {
+  return location.pathname === '/playlist' && new URLSearchParams(location.search).get('list');
+}
+
+const videos = n => n + (n === 1 ? ' video' : ' videos');
+const listLimit = 500;
+let playlist;
+const pausedPlaylists = new Map();
+
+function playlistRoot(page, id) {
+  const legacy = page.querySelector(YT_SELECTORS.playlistRows);
+  if (legacy) return legacy;
+  // Suggestions and their continuation are siblings of the playlist section.
+  let first;
+  for (const section of page.querySelectorAll(YT_SELECTORS.playlistSection)) {
+    if (section.closest(YT_SELECTORS.playlistExclude) || !section.querySelector(YT_SELECTORS.playlistRow)) continue;
+    first ||= section; // A list of unavailable videos may have no links.
+    for (const link of section.querySelectorAll(YT_SELECTORS.thumbLink)) {
+      if (new URL(link.href).searchParams.get('list') === id) return section;
+    }
+  }
+  return first;
+}
+
+function readPlaylist(page, id, withTitles = true) {
+  const items = [];
+  let missing = 0;
+  const root = playlistRoot(page, id);
+  if (!root) return { items, missing };
+  const legacy = root.matches(YT_SELECTORS.playlistRows);
+  const continuation = root.querySelector(YT_SELECTORS.continuation);
+  for (const row of root.querySelectorAll(YT_SELECTORS.playlistRow)) {
+    if (row.closest(YT_SELECTORS.playlistExclude) || row.parentElement.closest(YT_SELECTORS.playlistRow)) continue;
+    const link = [...row.querySelectorAll(YT_SELECTORS.thumbLink)].find(a => {
+      if (a.matches(YT_SELECTORS.unavailable)) return false;
+      const list = new URL(a.href).searchParams.get('list');
+      return list === id || (legacy && !list);
+    });
+    const video = link && videoIdFromHref(link.href);
+    if (!video || !/^[\w-]{11}$/.test(video) || row.matches(YT_SELECTORS.unavailable) ||
+        getComputedStyle(row).display === 'none') {
+      missing++;
+      continue;
+    }
+    if (items.length === listLimit) return { items, missing, capped: true };
+    const title = withTitles && (getVideoTitleFromContainer(row) || row.querySelector('h3')?.textContent.trim() || '');
+    items.push({ url: 'https://www.youtube.com/watch?v=' + video, title });
+  }
+  const capped = items.length === listLimit && !!continuation;
+  return { items, missing, capped, more: !capped && continuation };
+}
+
+// Keep a snapshot from the first POST onwards. YouTube can replace the header
+// or recycle every row without changing a retry's contents or destination.
+function createPlaylist(id) {
+  const panel = document.createElement('div');
+  panel.className = 'w2g-playlist';
+  const status = document.createElement('span');
+  status.setAttribute('role', 'status');
+  status.setAttribute('aria-atomic', 'true');
+  panel.append(status);
+  let list, batch, scroll, timer;
+  const read = withTitles => readPlaylist(panel.closest(YT_SELECTORS.playlistPage) || document, id, withTitles);
+  let sent = 0, batchStart = 0, stopped = false, busy = false, checked = false;
+  const announce = text => {
+    if (status.textContent !== text) status.textContent = text;
+  };
+  function controls(...buttons) {
+    const focused = panel.contains(document.activeElement);
+    for (const b of panel.querySelectorAll('button')) b.remove();
+    panel.append(...buttons);
+    if (focused) buttons[0]?.focus({ preventScroll: true });
+  }
+  const unavailable = () => list.missing ? videos(list.missing) + (list.missing === 1 ? ' is' : ' are') + ' not available' : '';
+  const sendLabel = () => list.more || list.capped ? 'Send the whole list to W2G' : 'Send ' + videos(list.items.length) + ' to W2G';
+  function sendButton(label) {
+    const button = actionButton(label, () => start());
+    const img = document.createElement('img');
+    img.src = cachedSvgUrl;
+    img.alt = '';
+    button.prepend(img);
+    return button;
+  }
+  function update(header) {
+    if (header.nextElementSibling !== panel) header.after(panel);
+    if (batch) return;
+    list = read(false);
+    announce(list.items.length ? '' : unavailable());
+    const label = list.items.length || list.more ? sendLabel() : '';
+    if ((panel.querySelector('button')?.textContent || '') !== label) controls(...(label ? [sendButton(label)] : []));
+  }
+  function stop() {
+    stopped = true;
+    if (scroll) finish();
+    else if (busy) {
+      announce(`Stopping… Sent ${sent} of ${list.items.length}`);
+      controls();
+    }
+  }
+  function restore() {
+    clearTimeout(timer);
+    panel.classList.remove('loading');
+    if (scroll && playlistId() === id) window.scrollTo(scroll);
+    scroll = null;
+  }
+  function finish(error, ...choices) {
+    restore();
+    busy = false;
+    const total = list.items.length;
+    const left = total - sent;
+    if (!left && !list.more) pausedPlaylists.delete(id);
+    const result = list.more ? `Stopped: ${sent} sent` + (error ? '. ' + error : '')
+      : error ? `Sent ${sent} of ${total}. ${error}`
+      : stopped ? `Stopped: ${sent} of ${total} sent` : 'Sent ' + videos(sent);
+    const message = [result, unavailable(), list.capped && 'Only the first 500 videos can be sent'].filter(Boolean).join('. ');
+    if (playlistId() !== id || !panel.isConnected) {
+      showNotification(message, error ? 'error' : 'info');
+    }
+    announce(message);
+    if (!choices.length && (left || list.more)) choices.push(sendButton(list.more ? sendLabel() : 'Send the other ' + left));
+    controls(...choices);
+  }
+  function start(retryCount) {
+    if (busy || playlistId() !== id) return;
+    busy = true;
+    stopped = false;
+    if (!batch || list.more) list = read();
+    batch ||= crypto.randomUUID();
+    const cancel = actionButton('Stop', stop, 600);
+    cancel.className = 'w2g-stop';
+    controls(cancel);
+    if (list.more) {
+      scroll = { left: scrollX, top: scrollY, behavior: 'instant' };
+      panel.classList.add('loading');
+      load();
+    } else send(retryCount);
+  }
+  function load() {
+    let lastSeen = Date.now();
+    let deadline = lastSeen + 10000;
+    function advance() {
+      announce('Loading ' + videos(list.items.length) + '…');
+      list.more.scrollIntoView({ block: 'center', behavior: 'instant' });
+      timer = setTimeout(check, Math.min(300, deadline - Date.now()));
+    }
+    function check() {
+      if (playlistId() !== id) return stop();
+      const next = read();
+      const now = Date.now();
+      const grew = next.items.length + next.missing > list.items.length + list.missing;
+      if (next.more) {
+        if (grew) deadline = now + 10000;
+        if (now >= deadline) return finish('YouTube did not load the rest of the list.');
+        lastSeen = now;
+        list = next;
+        return advance();
+      }
+      // Even a reused continuation can disappear before its next rows arrive.
+      if (!grew && !next.capped && now - lastSeen < 1500) {
+        timer = setTimeout(check, 300);
+        return;
+      }
+      list = next;
+      restore();
+      send();
+    }
+    advance();
+  }
+  function send(count = 25) {
+    if (playlistId() !== id) stopped = true;
+    if (stopped || sent === list.items.length) return finish();
+    const items = list.items.slice(sent, sent + count);
+    announce(`Sent ${sent} of ${list.items.length}`);
+    sendAndWatch({ action: 'sendBatch', batch, items, ...(checked && { checked }) }, result => {
+      const confirmed = result?.sent || 0;
+      sent += confirmed;
+      if (result?.roomChanged) {
+        batch = crypto.randomUUID();
+        batchStart = sent;
+        checked = false;
+      }
+      if (result?.uncertain && confirmed < items.length) {
+        const unknown = items.slice(confirmed);
+        const title = item => item.title || item.url;
+        const message = `W2G did not confirm ${videos(unknown.length)}, from «${title(unknown[0])}» to «${title(unknown.at(-1))}». Check the room.`;
+        const retry = actionButton('Send them again', () => start(unknown.length));
+        if (result.disconnected) return finish(message + ' ' + result.error, retry);
+        const hasRoom = result.hasRoom ?? (sent > batchStart);
+        if (!hasRoom) return finish(message, retry);
+        return finish(message, actionButton('They are there', () => {
+          checked = true;
+          sent += unknown.length;
+          start();
+        }), retry);
+      }
+      if (!result?.success || confirmed !== items.length) return finish(result?.error || 'Check the room before sending again.');
+      send();
+    });
+  }
+  return {
+    id, update,
+    leave() {
+      panel.remove();
+      if (busy) stop();
+      if (batch && (list.more || sent < list.items.length)) {
+        if (list.more) list.more = true; // Don't retain the old page while paused.
+        pausedPlaylists.set(id, this);
+      }
+    }
+  };
+}
+
+function updatePageActions() {
+  if (SKIP_THUMBNAILS) return;
+  const id = playlistId();
+  if (playlist && playlist.id !== id) {
+    playlist.leave();
+    playlist = null;
+  }
+  if (id) {
+    const headers = [...document.querySelectorAll(YT_SELECTORS.playlistActions)];
+    // Watch layout changes only on the candidate headers, never on every player frame.
+    for (const header of headers) pageObserver.observe(header, { attributeFilter: ['class', 'style'] });
+    const header = headers.find(visible);
+    if (header) {
+      playlist ||= pausedPlaylists.get(id) || createPlaylist(id);
+      pausedPlaylists.delete(id);
+      playlist.update(header);
+    }
+  }
+  if (shortButton || location.pathname.startsWith('/shorts/')) updateShort();
 }
 
 // Function to inject the button into YouTube player
@@ -925,7 +1275,8 @@ function addButtonToEndscreenVideo(videoElement) {
             message = 'Video added to W2G!';
           }
 
-          showEmbedNotification(message, 'success');
+          if (response.canPlayNow) showNotification('Added: ' + response.title, 'success', response.hasRoom, fullVideoUrl, response.sendId);
+          else showEmbedNotification(message, 'success');
           button.classList.add('success');
           setTimeout(() => {
             button.classList.remove('success');
@@ -1231,7 +1582,15 @@ function init() {
   setupThumbnailObserver();
 
   // Set up mutation observer for YouTube's dynamic content
-  const observer = new MutationObserver(() => {
+  let scheduled = false;
+  pageObserver = new MutationObserver(() => {
+    if (!scheduled && (playlist || shortButton || playlistId() || location.pathname.startsWith('/shorts/'))) {
+      scheduled = true;
+      requestAnimationFrame(() => {
+        scheduled = false;
+        updatePageActions();
+      });
+    }
     // Check if URL changed (YouTube is a single-page app)
     if (isVideoPage()) {
       injectButton();
@@ -1242,10 +1601,14 @@ function init() {
   });
 
   // Start observing
-  observer.observe(document.body, {
+  pageObserver.observe(document.body, {
     childList: true,
+    attributeFilter: ['is-active', 'hidden', 'href'],
     subtree: true
   });
+  updatePageActions();
+  document.addEventListener('yt-navigate-finish', updatePageActions);
+  window.addEventListener('resize', updatePageActions);
 
   // Listen for YouTube's navigation events
   let lastUrl = location.href;

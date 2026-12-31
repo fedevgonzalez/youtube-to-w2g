@@ -203,16 +203,16 @@ test('a busy button still takes the click: letting it through would open the vid
 
 // The service worker with a fake W2G: `answer(url, body, options)` gives each response
 function worker(data, answer) {
-  const calls = [], opened = [], line = { now: 0, most: 0 };
+  const calls = [], opened = [], urls = [], line = { now: 0, most: 0 };
   const api = new Proxy({
     get: async () => ({ ...data }), set: async (o) => Object.assign(data, o), query: async () => [], create: async (o) => opened.push(o),
     addListener() {}, setBadgeText() {}, setBadgeBackgroundColor() {}
   }, { get: (t, k) => t[k] || api });
   const quiet = { log() {}, warn() {}, error() {} };
-  const c = { chrome: api, URL, AbortSignal, console: quiet, setTimeout, clearTimeout };
-  c.fetch = async (url, o) => { const body = JSON.parse(o.body); calls.push(body.share || body.add_items.map((i) => i.url).join()); line.most = Math.max(line.most, ++line.now); try { return await answer(url, body, o); } finally { line.now--; } };
+  const c = { chrome: api, crypto, URL, AbortSignal, console: quiet, setTimeout, clearTimeout };
+  c.fetch = async (url, o) => { urls.push(url); const body = JSON.parse(o.body); calls.push(body.share || body.add_items.map((i) => i.url).join()); line.most = Math.max(line.most, ++line.now); try { return await answer(url, body, o); } finally { line.now--; } };
   vm.runInNewContext(read('background'), c);
-  return { c, calls, opened, line };
+  return { c, calls, opened, line, urls, data };
 }
 const json = (o, status = 200) => new Response(JSON.stringify(o), { status });
 const later = (ms, r) => new Promise((f) => setTimeout(() => f(r), ms));
@@ -220,7 +220,9 @@ const later = (ms, r) => new Promise((f) => setTimeout(() => f(r), ms));
 test('with no room, the videos behind the first one wait for its room instead of creating more', async () => {
   const w = worker({ apiKey: 'fake1234567' }, (url) => (url.endsWith('create.json') ? later(30, json({ streamkey: 'room1' })) : json({})));
   const r = await Promise.all([A, B, C].map((id) => w.c.handleSendToW2G(WATCH + id, id)));
-  assert.deepEqual(r.map((x) => [x.success, x.action, x.roomKey]), [[true, 'created_room', 'room1'], [true, 'added_to_playlist', 'room1'], [true, 'added_to_playlist', 'room1']]);
+  assert.deepEqual(r.map((x) => [x.success, x.action, x.hasRoom]), [[true, 'created_room', true], [true, 'added_to_playlist', true], [true, 'added_to_playlist', true]]);
+  assert.equal(w.data.roomKey, 'room1');
+  assert.ok(w.urls.slice(1).every(url => url.includes('/rooms/room1/')));
   assert.deepEqual(w.calls, [A, B, C].map((id) => WATCH + id));
   assert.equal(w.opened.length, 1);
 });
@@ -237,7 +239,9 @@ test('a slow or refused video keeps its place and the next ones still go', async
 test('a room that refuses the video makes way for a new one without locking the line', async () => {
   const w = worker({ apiKey: 'fake1234567', roomKey: 'old' }, (url) => (url.includes('/old/') ? json({}, 403) : json({ streamkey: 'room2' })));
   const r = await Promise.all([A, B].map((id) => w.c.handleSendToW2G(WATCH + id, id)));
-  assert.deepEqual(r.map((x) => [x.success, x.roomKey]), [[true, 'room2'], [true, 'room2']]);
+  assert.deepEqual(r.map((x) => [x.success, x.hasRoom]), [[true, true], [true, true]]);
+  assert.equal(w.data.roomKey, 'room2');
+  assert.ok(w.urls.at(-1).includes('/rooms/room2/'));
   assert.equal(w.opened.length, 1);
 });
 
@@ -253,21 +257,23 @@ test('W2G never answering ends in a notice and lets the next video go', async ()
   assert.equal(r[1].success, true);
 });
 
-test('copying the room address does not hold the line', async () => {
+test('sending two videos never tries to copy the room address', async () => {
   const w = worker({ apiKey: 'fake1234567', roomKey: 'room1' }, () => json({}));
-  let first = true;
-  w.c.copyToClipboard = () => (first ? (first = false, new Promise(() => {})) : Promise.resolve());
+  const copies = [];
+  w.c.copyToClipboard = url => copies.push(url);
   w.c.handleSendToW2G(WATCH + A, 'A');
   const r = await Promise.race([w.c.handleSendToW2G(WATCH + B, 'B'), later(500, null)]);
   assert.equal(r?.success, true);
+  assert.deepEqual(copies, []);
 });
 
-test('a slow copy of the room address does not hold back the answer: notices keep the order of the clicks', async () => {
+test('no copy after creation and notices keep the order of the clicks', async () => {
   const w = worker({ apiKey: 'fake1234567' }, () => json({ streamkey: 'room1' }));
-  const order = [], copies = [50, 0];
-  w.c.copyToClipboard = () => later(copies.shift());
+  const order = [], copies = [];
+  w.c.copyToClipboard = url => copies.push(url);
   await Promise.all([A, B].map((id) => w.c.handleSendToW2G(WATCH + id, id).then(() => order.push(id))));
   assert.deepEqual(order, [A, B]);
+  assert.deepEqual(copies, []);
 });
 
 test('a video still in line in the service worker is not reported as lost, and its answer is shown', () => {
@@ -301,12 +307,13 @@ test('the service worker knows which videos are still in line', async () => {
   assert.deepEqual([A, B].map((id) => w.c.isSending(WATCH + id)), [false, false]);
 });
 
-test('a room created before the connection drops still has its address copied', async () => {
+test('a room created before the connection drops is saved but never copied', async () => {
   const w = worker({ apiKey: 'fake1234567' }, (url) => { if (url.endsWith('create.json')) return json({ streamkey: 'room1' }); throw new TypeError('Failed to fetch'); });
   const copied = [];
   w.c.copyToClipboard = async (t) => { copied.push(t); };
   const r = await w.c.sendItems([A, B].map((id) => ({ url: WATCH + id, title: id })));
   assert.deepEqual([r.success, r.sent], [false, 1]);
-  await later(0); // the answer does not wait for the copy
-  assert.deepEqual(copied, ['https://w2g.tv/?r=room1']);
+  await later(0);
+  assert.equal(w.data.roomKey, 'room1');
+  assert.deepEqual(copied, []);
 });

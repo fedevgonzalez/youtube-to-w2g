@@ -89,7 +89,22 @@ const BEFORE = {
   observeRoot: '#content, #page-manager, body'
 };
 // Added since then
-const ADDED = { preview: 'ytd-video-preview', endscreenCard: 'ytm-endscreen-video-renderer' };
+const ADDED = {
+  preview: 'ytd-video-preview', endscreenCard: 'ytm-endscreen-video-renderer',
+  playlistActions: 'yt-flexible-actions-view-model, ytd-playlist-header-renderer .metadata-buttons-wrapper',
+  playlistPage: 'ytd-browse',
+  playlistRows: 'ytd-playlist-video-list-renderer',
+  playlistSection: '.ytSectionListRendererContents > yt-item-section-renderer > #contents',
+  playlistRow: 'yt-lockup-view-model, ytd-playlist-video-renderer',
+  playlistExclude: 'ytd-playlist-header-renderer, yt-page-header-renderer, ytd-playlist-sidebar-renderer, #secondary, ytd-playlist-panel-renderer',
+  unavailable: '[hidden], [disabled], [is-unplayable], [unplayable], [aria-disabled="true"], [aria-hidden="true"]',
+  continuation: 'ytd-continuation-item-renderer, yt-continuation-item-view-model',
+  cover: 'yt-lockup-view-model',
+  playlistPanel: 'ytd-playlist-panel-renderer, ytd-playlist-panel-video-renderer',
+  shortBar: 'reel-action-bar-view-model',
+  activeShort: 'ytd-reel-video-renderer[is-active]',
+  shortSave: ':scope > toggle-button-view-model',
+};
 // Extended since then: YouTube's new embedded player (December 2026) draws its suggestions with other elements
 const EXTENDED = {
   thumbLink: `${BEFORE.thumbLink}, a[href*="/live/"]`,

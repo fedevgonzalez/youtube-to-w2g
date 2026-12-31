@@ -46,6 +46,7 @@ const fakeFetch = async (url, opts) => {
     : new Response('', { status: 200 });
 };
 const fetchMock = async (url, opts) => {
+  if (url.startsWith('https://www.youtube.com/oembed?')) return Response.json({ title: 'Link title' });
   calls.push({ url, body: JSON.parse(opts.body) });
   if (gate) await gate;
   return forceFake ? fakeFetch(url, opts) : realFetch(url, opts);
@@ -99,7 +100,7 @@ const chrome = {
 };
 
 vm.runInNewContext(fs.readFileSync(path.join(root, 'js/background.js'), 'utf8'), {
-  chrome, fetch: fetchMock, console: { log() {}, error() {}, warn() {} }, URL, AbortSignal, setTimeout: fakeSetTimeout, clearTimeout: fakeClearTimeout, navigator: {},
+  chrome, crypto, fetch: fetchMock, console: { log() {}, error() {}, warn() {} }, URL, AbortSignal, setTimeout: fakeSetTimeout, clearTimeout: fakeClearTimeout, navigator: {},
 });
 
 const send = (m) => new Promise((r) => listeners.message(m, { tab: { id: 1 } }, r));
@@ -127,14 +128,18 @@ await test('single send creates a room', async () => {
   assert.equal(r.success, true); assert.equal(r.action, 'created_room'); assert.equal(r.count, 1);
   assert.equal(calls.length, 1); assert.ok(calls[0].url.endsWith('/rooms/create.json'));
   assert.equal(calls[0].body.share, V('aaaaaaaaaaa'));
-  assert.ok(r.roomKey && sync.data.roomKey === r.roomKey);
-  if (!ONLINE) assert.equal(r.roomKey, 'fakekey');
-  eq(tabsOpened, [r.roomUrl]);
+  assert.ok(sync.data.roomKey && r.hasRoom && !r.canPlayNow);
+  assert.ok(!('roomKey' in r || 'roomUrl' in r || 'accessKey' in r));
+  if (!ONLINE) assert.equal(sync.data.roomKey, 'fakekey');
+  eq(tabsOpened, ['https://w2g.tv/?r=' + sync.data.roomKey]);
 });
 
 await test('single send into an existing room', async () => {
   await reset({ roomKey: 'fakekey' });
-  if (ONLINE) sync.data.roomKey = (await send({ action: 'sendToW2G', videoUrl: V('aaaaaaaaaaa'), videoTitle: 't' })).roomKey;
+  if (ONLINE) {
+    sync.data.roomKey = '';
+    assert.ok((await send({ action: 'sendToW2G', videoUrl: V('aaaaaaaaaaa'), videoTitle: 't' })).success);
+  }
   calls.length = 0;
   const r = await send({ action: 'sendToW2G', videoUrl: V('bbbbbbbbbbb'), videoTitle: 'b' });
   assert.equal(r.success, true); assert.equal(r.action, 'added_to_playlist'); assert.equal(r.count, 1);
@@ -176,7 +181,7 @@ await test('queueSend with createNewRoom: 1 create + 1 sync_update, queue cleare
   assert.equal(r.success, true); assert.equal(r.count, 3);
   assert.equal(calls.length, 2);
   assert.ok(calls[0].url.endsWith('/rooms/create.json')); assert.equal(calls[0].body.share, V('aaaaaaaaaaa'));
-  assert.ok(calls[1].url.includes(`/rooms/${r.roomKey}/`));
+  assert.ok(calls[1].url.includes(`/rooms/${sync.data.roomKey}/`));
   eq(calls[1].body.add_items.map((i) => i.url), [V('bbbbbbbbbbb'), V('ccccccccccc')]);
   await sleep(); eq(local.data.queue, []); assert.equal(badge.text, '');
 });
@@ -260,7 +265,7 @@ await test('context menu: link send / page queue / link with bad URL', async () 
   forceFake = true; // handler wiring only; never hit the real API with a fake room
   listeners.menuClick({ menuItemId: 'send-link', linkUrl: 'https://youtu.be/ccccccccccc' }, ytTab);
   await sleep();
-  assert.equal(calls.length, 1); eq(calls[0].body.add_items, [{ url: V('ccccccccccc'), title: '' }]);
+  assert.equal(calls.length, 1); eq(calls[0].body.add_items, [{ url: V('ccccccccccc'), title: 'Link title' }]);
   assert.equal(notes.at(-1).type, 'success');
   listeners.menuClick({ menuItemId: 'queue-page', pageUrl: ytTab.url }, ytTab);
   await sleep();
@@ -432,22 +437,21 @@ await test('notices to the page carry no room key or room link (auto-sync, send,
   assert.equal(g.success, true); eq(tabsOpened, [`https://w2g.tv/?r=${sync.data.roomKey}`]);
 });
 
-// "Go to Room" goes only with the notice of a video sent to the room, i.e.
-// where the room address used to be sent (auto-copy, auto-sync and the queue
-// never carried one)
+// Auto-sync and the queue never offer "Go to Room".
 const offersGoToRoom = (m) => m.goToRoom === true;
 const plainNotice = (m) => assert.equal(m.goToRoom, false, m.message);
 
 await test('"Go to Room" is offered only by the notice of a video sent to the room', async () => {
   await reset({ roomKey: 'fakekey', autoCopy: true });
   forceFake = true;
-  await listeners.command('send-video', ytTab); // added to the saved room, room URL auto-copied
+  await listeners.command('send-video', ytTab);
   let n = await pageNotes();
-  const copied = n.find((m) => /Auto-copy/.test(m.message));
-  const added = n.find((m) => /added to W2G playlist/.test(m.message));
-  assert.ok(copied && added, `both notices shown: ${JSON.stringify(n)}`);
-  assert.ok(offersGoToRoom(added), 'sent to the room asks for the button');
-  assert.ok(!offersGoToRoom(copied), 'auto-copy notice does not'); plainNotice(copied);
+  assert.equal(n.length, 1);
+  assert.equal(n[0].message, 'Added: Tab Title');
+  assert.equal(n[0].canPlayNow, true);
+  assert.ok(n[0].sendId);
+  assert.equal(n[0].videoUrl, ytTab.url);
+  assert.ok(offersGoToRoom(n[0]), 'sent to the room asks for the button');
   assertNoRoomData(n);
 
   await reset({ createNewRoom: true });
@@ -456,6 +460,7 @@ await test('"Go to Room" is offered only by the notice of a video sent to the ro
   await sleep();
   n = await pageNotes();
   assert.match(n.at(-1).message, /Created new W2G room/);
+  assert.ok(!n.at(-1).canPlayNow);
   assert.ok(offersGoToRoom(n.at(-1)), 'new room created asks for the button');
   assertNoRoomData(n);
 
@@ -475,6 +480,21 @@ await test('"Go to Room" is offered only by the notice of a video sent to the ro
   tabsOpened.length = 0;
   eq(await send({ action: 'goToRoom' }), { success: false, error: 'No room saved yet' });
   eq(tabsOpened, []);
+});
+
+await test('roomNotes: only current and recent rooms survive switching and syncing', async () => {
+  await reset({ roomKey: 'saved', recentRooms: ['saved', 'old'], autoCopy: true });
+  forceFake = true;
+  await local.set({ roomNotes: { old: { title: 'Earlier' } } });
+  await send({ action: 'sendToW2G', videoUrl: V('aaaaaaaaaaa'), videoTitle: 'First' });
+  await sync.set({ roomKey: 'new' }); await sleep();
+  eq(sync.data.recentRooms, ['new', 'saved', 'old']);
+  assert.equal(local.data.roomNotes.saved.title, 'First');
+  assert.equal(local.data.roomNotes.old.title, 'Earlier');
+  await sync.set({ recentRooms: ['new', 'saved'] }); await sleep();
+  eq(Object.keys(local.data.roomNotes), ['saved']);
+  assert.equal(sync.data.autoCopy, true);
+  eq(notes, []);
 });
 
 // ---- report ---------------------------------------------------------------
