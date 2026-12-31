@@ -308,7 +308,8 @@ async function sendItems(items, tabId = null) {
   const sent = sendLine.then(() => postItems(items)).finally(() => inLine.delete(items));
   sendLine = sent.catch(() => {});
   const result = await sent;
-  if (result.roomUrl) await autoCopyRoomUrl(result.roomUrl, tabId);
+  // Not awaited: a slow copy would show the notice of the next video before this one's
+  if (result.roomUrl) autoCopyRoomUrl(result.roomUrl, tabId).catch((error) => console.error('Auto-copy error:', error));
   return result;
 }
 

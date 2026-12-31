@@ -262,6 +262,14 @@ test('copying the room address does not hold the line', async () => {
   assert.equal(r?.success, true);
 });
 
+test('a slow copy of the room address does not hold back the answer: notices keep the order of the clicks', async () => {
+  const w = worker({ apiKey: 'fake1234567' }, () => json({ streamkey: 'room1' }));
+  const order = [], copies = [50, 0];
+  w.c.copyToClipboard = () => later(copies.shift());
+  await Promise.all([A, B].map((id) => w.c.handleSendToW2G(WATCH + id, id).then(() => order.push(id))));
+  assert.deepEqual(order, [A, B]);
+});
+
 test('a video still in line in the service worker is not reported as lost, and its answer is shown', () => {
   const x = page();
   let answer, sending = true;
@@ -299,5 +307,6 @@ test('a room created before the connection drops still has its address copied', 
   w.c.copyToClipboard = async (t) => { copied.push(t); };
   const r = await w.c.sendItems([A, B].map((id) => ({ url: WATCH + id, title: id })));
   assert.deepEqual([r.success, r.sent], [false, 1]);
+  await later(0); // the answer does not wait for the copy
   assert.deepEqual(copied, ['https://w2g.tv/?r=room1']);
 });

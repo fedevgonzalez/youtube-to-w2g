@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - **Videos clicked one right after another are all sent, in order.** While one was on its way, clicks on other videos were ignored without a word. Now each one waits its turn, also from the menu, the shortcuts and other tabs
 - With no room saved, the videos behind the first one wait for its room instead of creating more
-- When several videos are on their way, each notice says which one it is about, and an error is not pushed out by the notices that follow
+- When several videos are on their way, each notice says which one it is about, in the order of the clicks, and an error is not pushed out by the notices that follow
 - If Watch2Gether does not answer in 25 seconds, a notice says so and the next video goes on
 
 ## [1.3.2] - 2026-12-30

@@ -63,18 +63,24 @@ function browser({ openPopup, autoCopy = true } = {}) {
   return { boot, notes, copies, tabsOpened, autoCopyNotes };
 }
 
+// La respuesta no espera a la copia: se le da un momento para terminar
+const copiada = () => new Promise((f) => setTimeout(f, 20));
+
 test('el aviso de auto-copy sale una vez por pestana aunque el service worker se reinicie', async () => {
   const { boot, copies, notes, autoCopyNotes } = browser();
 
   assert.equal((await boot()(video)).success, true);
+  await copiada();
   assert.equal(autoCopyNotes(), 1);
 
   const restarted = boot();
   assert.equal((await restarted(video)).success, true);
+  await copiada();
   assert.equal(autoCopyNotes(), 1, 'misma pestana tras el reinicio');
   assert.equal(copies.length, 2, 'la URL se sigue copiando en cada envio');
 
   await Promise.all([restarted(video, 2), restarted(video, 2)]);
+  await copiada();
   assert.equal(autoCopyNotes(), 2, 'otra pestana avisa una sola vez, aun con dos envios juntos');
   assert.deepEqual(notes.map(([id]) => id), [1, 1], 'va a la pestana de YouTube activa, como antes');
 });
@@ -82,6 +88,7 @@ test('el aviso de auto-copy sale una vez por pestana aunque el service worker se
 test('con auto-copy apagado no copia ni avisa', async () => {
   const { boot, copies, notes } = browser({ autoCopy: false });
   assert.equal((await boot()(video)).success, true);
+  await copiada();
   assert.deepEqual([copies, notes], [[], []]);
 });
 

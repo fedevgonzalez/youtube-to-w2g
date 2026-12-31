@@ -405,7 +405,7 @@ try {
       const before2 = (await notifs(page)).length;
       await sendBtn.click({ force: true, timeout: 15000 });
       const got2 = (await waitNotifs(page, before2 + 1)).slice(before2);
-      const copiesOnPage = [...got, ...got2].filter(t => /Auto-copy/.test(t)).length;
+      const copiesOnPage = (await notifs(page)).slice(before).filter(t => /Auto-copy/.test(t)).length;
       check('6 video page: a second send does not repeat the auto-copy notice (once per tab)', got2.some(t => /Video added/.test(t)) && copiesOnPage === 1, `second=${JSON.stringify(got2)} autoCopyNotices=${copiesOnPage}`);
       const item = api.calls[0]?.body?.add_items?.[0];
       check('6 video page: player button sends the video', !!item && got.some(t => /Video added/.test(t)), `${got.join(' | ')} button=${buttonState}`);
