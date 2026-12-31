@@ -1,33 +1,4 @@
-/**
- * Background Service Worker for Y2W (YouTube to Watch2Gether) Extension
- *
- * Handles communication with the Watch2Gether API to:
- * - Create new W2G rooms when needed
- * - Add videos to existing W2G rooms
- * - Manage API authentication and error handling
- * - Auto-sync room IDs from W2G URLs
- * - Auto-copy room URLs to clipboard
- *
- * @file background.js
- */
-
-// Track last unknown access_key to avoid duplicate notifications
 let lastUnknownAccessKey = null;
-
-// Auto-copy notification - only once per tab. Kept in storage.session because
-// the suspended service worker loses its globals. Tab ids are not reused within
-// a browser session, so closed tabs need no cleanup.
-async function notifyAutoCopyIfNeeded(url, tabId) {
-  const firstTime = await serial(async () => {
-    const { autoCopyTabs = [] } = await chrome.storage.session.get(['autoCopyTabs']);
-    if (autoCopyTabs.includes(tabId)) return false;
-    await chrome.storage.session.set({ autoCopyTabs: [...autoCopyTabs, tabId] });
-    return true;
-  });
-  if (firstTime) {
-    await showNotification('Auto-copy: Room URL copied to clipboard!', 'success');
-  }
-}
 
 // Auto-sync: Listen for W2G URL visits and extract room ID
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
@@ -113,7 +84,7 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
         }
       }
     } catch (error) {
-      console.error('Auto-sync error:', error);
+      console.error('Auto-sync error:');
     }
   }
 });
@@ -125,49 +96,56 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     const tabId = sender.tab?.id;
     handleSendToW2G(request.videoUrl, request.videoTitle, tabId)
       .then(result => sendResponse(result))
-      .catch(error => sendResponse({ success: false, error: error.message }));
+      .catch(error => sendResponse({ success: false, error: 'Could not complete the request.' }));
     return true; // Keep message channel open for async response
+  } else if (request.action === 'sendBatch') {
+    sendBatch(request.items, request.batch, request.checked).then(sendResponse);
+    return true;
+  } else if (request.action === 'playNow') {
+    playNow(request.videoUrl, sender.tab?.id ?? null, request.sendId).then(sendResponse)
+      .catch(() => sendResponse({ success: false, error: 'Could not play the video.' }));
+    return true;
   } else if (request.action === 'isSending') {
     sendResponse({ sending: isSending(request.videoUrl) });
   } else if (request.action === 'queueAdd') {
     queueAdd(request.videoUrl, request.videoTitle)
       .then(result => sendResponse(result))
-      .catch(error => sendResponse({ success: false, error: error.message }));
+      .catch(error => sendResponse({ success: false, error: 'Could not complete the request.' }));
     return true;
   } else if (request.action === 'queueRemove') {
     queueRemove(request.videoUrl)
       .then(result => sendResponse(result))
-      .catch(error => sendResponse({ success: false, error: error.message }));
+      .catch(error => sendResponse({ success: false, error: 'Could not complete the request.' }));
     return true;
   } else if (request.action === 'queueClear') {
     queueClear()
       .then(result => sendResponse(result))
-      .catch(error => sendResponse({ success: false, error: error.message }));
+      .catch(error => sendResponse({ success: false, error: 'Could not complete the request.' }));
     return true;
   } else if (request.action === 'queueSend') {
     queueSend()
       .then(result => sendResponse(result))
-      .catch(error => sendResponse({ success: false, error: error.message }));
+      .catch(error => sendResponse({ success: false, error: 'Could not complete the request.' }));
     return true;
   } else if (request.action === 'checkApiKeyValid') {
     checkApiKeyValid()
       .then(result => sendResponse(result))
-      .catch(error => sendResponse({ valid: false, error: error.message }));
+      .catch(error => sendResponse({ valid: false, error: 'Could not complete the request.' }));
     return true;
   } else if (request.action === 'openPopup') {
     openSettings(sender.tab?.id)
       .then(() => sendResponse({ success: true }))
-      .catch(error => sendResponse({ success: false, error: error.message }));
+      .catch(error => sendResponse({ success: false, error: 'Could not complete the request.' }));
     return true;
   } else if (request.action === 'goToRoom') {
     handleGoToRoom(request.roomUrl)
       .then(result => sendResponse(result))
-      .catch(error => sendResponse({ success: false, error: error.message }));
+      .catch(error => sendResponse({ success: false, error: 'Could not complete the request.' }));
     return true;
   } else if (request.action === 'streamkeyFound') {
     handleStreamkeyFound(request.streamkey, request.accessKey, request.source)
       .then(result => sendResponse(result))
-      .catch(error => sendResponse({ success: false, error: error.message }));
+      .catch(error => sendResponse({ success: false, error: 'Could not complete the request.' }));
     return true;
   }
 });
@@ -228,270 +206,224 @@ async function handleStreamkeyFound(streamkey, accessKey, source) {
     // Reset last unknown access key since we successfully synced a room
     lastUnknownAccessKey = null;
 
-    return { success: true, message: 'Streamkey synced', roomKey: streamkey };
+    return { success: true, message: 'Streamkey synced' };
 
   } catch (error) {
-    console.error('[Y2W] Error handling streamkey:', error);
-    return { success: false, error: error.message };
+    console.error('[Y2W] Error handling streamkey:');
+    return { success: false, error: 'Could not complete the request.' };
   }
 }
 
-/** Sends a single video; thin wrapper kept for the content script message. */
 function handleSendToW2G(videoUrl, videoTitle, tabId = null) {
-  return sendItems([{ url: videoUrl, title: videoTitle }], tabId);
+  return sendItems([{ url: videoUrl, title: videoTitle }], { tabId });
 }
 
-// fetch() rejects only when there is no answer at all; its own message ("Failed to fetch") says nothing to a person
-// The key goes in the body, so a redirect is refused: it would be posted again to wherever it points
-// The time limit keeps an answer that never comes from holding back the videos waiting behind it
-function postToW2G(url, options) {
-  return fetch(url, { ...options, redirect: 'error', signal: AbortSignal.timeout(25000) }).catch((error) => {
-    if (error.name === 'TimeoutError') throw error;
-    console.error('W2G request failed:', error);
-    throw new Error('Could not reach Watch2Gether. Check your connection and try again.');
-  });
-}
-
-/**
- * POSTs items to a room's playlist (sync_update add_items).
- *
- * @returns {Promise<Response>}
- */
-function addItemsToRoom(apiKey, roomKey, items) {
-  return postToW2G(`https://api.w2g.tv/rooms/${roomKey}/playlists/current/playlist_items/sync_update`, {
-    method: 'POST',
-    headers: {
-      'Accept': 'application/json',
-      'Content-Type': 'application/json'
-    },
-    body: JSON.stringify({
-      w2g_api_key: apiKey,
-      add_items: items.map(i => ({ url: i.url, title: i.title }))
-    })
-  });
-}
-
-/** Copies the room URL if auto-copy is enabled (notifies once per tab). */
-async function autoCopyRoomUrl(w2gUrl, tabId) {
-  const autoCopySettings = await chrome.storage.sync.get(['autoCopy']);
-  if (autoCopySettings.autoCopy !== false) {
-    try {
-      await copyToClipboard(w2gUrl);
-      // Only notify once per tab
-      if (tabId) {
-        await notifyAutoCopyIfNeeded(w2gUrl, tabId);
-      }
-    } catch (copyError) {
-      console.error('Auto-copy error:', copyError);
+async function videoTitleFor({ url, title }) {
+  const text = typeof title === 'string' ? title.trim() : '';
+  if (text && !/^YouTube( Video)?$/i.test(text)) return text;
+  try {
+    const response = await fetch('https://www.youtube.com/oembed?format=json&url=' + encodeURIComponent(url), {
+      credentials: 'omit', signal: AbortSignal.timeout(3000)
+    });
+    if (response.ok) {
+      const data = await response.json();
+      if (data.title?.trim()) return data.title.trim();
     }
+  } catch {
+    // A title lookup must never prevent a send.
   }
+  return 'YouTube video';
 }
 
-// The answer to a refused request, for the console and without the key in case it comes back in it
-async function logApiError(response, apiKey) {
-  console.error('API Error Response:', response.status, (await response.text()).replaceAll(apiKey, '***'));
-}
-
-// What the person reads when W2G answers with an error; the answer itself only goes to the console
 function apiErrorMessage(status) {
   if (status === 429) return 'Too many videos sent to Watch2Gether. Wait a minute and try again.';
   if (status >= 500) return 'Watch2Gether is not responding right now. Try again in a few minutes.';
   return 'Watch2Gether did not accept the video. Check the room in the extension settings.';
 }
 
-// Sends go out one at a time, from any tab, menu or shortcut: a video sent while the first one creates the
-// room waits for that room instead of creating another. Copying the room address stays out of the line
+const missingKey = 'Please configure your W2G API key in the extension popup.';
+const changedRoom = 'The room changed. The list was stopped.';
+
+async function postToW2G(path, apiKey, body) {
+  let response;
+  const creating = path === 'create.json';
+  try {
+    response = await fetch('https://api.w2g.tv/rooms/' + path, {
+      method: 'POST',
+      headers: { 'Accept': 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ w2g_api_key: apiKey, ...body }),
+      redirect: 'error', // Never forward the key to a redirect target.
+      signal: AbortSignal.timeout(25000)
+    });
+    if (response.ok) return creating ? await response.json() : null;
+  } catch (error) {
+    const late = error.name === 'TimeoutError';
+    const message = late ? 'Watch2Gether is taking too long. Check the room before sending again.'
+      : 'Could not reach Watch2Gether. Check your connection and try again.';
+    throw { error: message, uncertain: !response || late || error.name === 'AbortError' || error.name === 'TypeError' };
+  }
+
+  // Never log a response body: W2G can echo a room address or a key.
+  const status = response.status;
+  if (status === 401 || (creating && status === 403)) {
+    await setApiKeyValidity(apiKey, false);
+    throw { error: 'Invalid API key. Please check your API key in the extension settings.', status };
+  }
+  throw { error: apiErrorMessage(status), status };
+}
+
 let sendLine = Promise.resolve();
-const inLine = new Set(); // waiting or being sent
-async function sendItems(items, tabId = null) {
-  inLine.add(items);
-  const sent = sendLine.then(() => postItems(items)).finally(() => inLine.delete(items));
-  sendLine = sent.catch(() => {});
-  const result = await sent;
-  // Not awaited: a slow copy would show the notice of the next video before this one's
-  if (result.roomUrl) autoCopyRoomUrl(result.roomUrl, tabId).catch((error) => console.error('Auto-copy error:', error));
+const inLine = new Set();
+
+function inOrder(fn) {
+  const result = sendLine.then(fn);
+  sendLine = result.catch(() => {});
   return result;
 }
 
-// The page asks before telling the person that a video is taking too long
-function isSending(videoUrl) {
-  return [...inLine].some((items) => items.some((i) => i.url === videoUrl));
+function sendItems(items, options = {}) {
+  // A queue snapshot can still be loading when it takes its place in line.
+  if (Array.isArray(items)) inLine.add(items);
+  return inOrder(async () => {
+    items = await items;
+    if (!items.length) return { success: false, error: 'Queue is empty' };
+    inLine.add(items);
+    const resolved = await Promise.all(items.map(async item => ({
+      url: item.url, title: await videoTitleFor(item)
+    })));
+    return postItems(resolved, options);
+  }).finally(() => inLine.delete(items));
 }
 
-/**
- * Sends one or more videos to Watch2Gether via API. Never rejects. Call it through sendItems
- *
- * Creates a new room (first item is the room's initial video, the rest are
- * added to it) or adds all items to the existing room in a single request.
- * Handles authentication, error handling, and the 403 -> new room fallback.
- *
- * @param {Array<{url: string, title: string}>} items - Videos to send
- * @param {boolean} newRoom - Create a room even if one is saved (it refused the videos)
- * @returns {Promise<Object>} Result object with success status, count, `sent`
- *   (items delivered, in order - also on errors) and room URL/error message
- */
-async function postItems(items, newRoom = false) {
-  let sent = 0;
-  let newRoomUrl; // set once a room is created: it exists even if what follows fails
+function isSending(videoUrl) {
+  return [...inLine].some(items => items.some(i => i.url === videoUrl));
+}
+
+async function sendBatch(items, batch, checked) {
+  if (typeof batch !== 'string' || !batch.trim() || !Array.isArray(items) ||
+      !items.length || items.length > 25 || items.some(i => !canonicalVideoUrl(i?.url))) {
+    return { success: false, sent: 0, uncertain: false, roomChanged: false, hasRoom: false, error: 'Invalid video batch.' };
+  }
+  return sendItems(items.map(i => ({ url: canonicalVideoUrl(i.url), title: i.title })), { batch, checked });
+}
+
+async function postItems(items, { batch, tabId, checked }, newRoom = false) {
+  const result = { success: false, sent: 0, uncertain: false, roomChanged: false, hasRoom: false };
+  const single = tabId !== undefined;
+  if (single) Object.assign(result, { title: items[0].title, canPlayNow: false });
+  const batchKey = batch && 'batch:' + batch;
   try {
-    // Get configuration from storage
     const config = await chrome.storage.sync.get(['apiKey', 'roomKey', 'createNewRoom']);
-
-    if (!config.apiKey) {
-      throw new Error('Please configure your W2G API key in the extension popup.');
-    }
-
+    const { apiKey } = config;
     let roomKey = config.roomKey;
+    result.hasRoom = !!roomKey;
+    if (!apiKey) return { ...result, error: missingKey };
 
-    // If createNewRoom is enabled or no room key, create a new room
-    if (config.createNewRoom || !roomKey || newRoom) {
-      const createUrl = 'https://api.w2g.tv/rooms/create.json';
-      const createBody = {
-        w2g_api_key: config.apiKey,
-        share: items[0].url
-      };
-
-      const createResponse = await postToW2G(createUrl, {
-        method: 'POST',
-        headers: {
-          'Accept': 'application/json',
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify(createBody)
-      });
-
-      if (!createResponse.ok) {
-        if (createResponse.status === 401 || createResponse.status === 403) {
-          // Real request confirms the key itself is invalid - cache this
-          // so checkApiKeyValid can surface it without another API call.
-          await setApiKeyValidity(config.apiKey, false);
-          throw new Error('Invalid API key. Please check your API key in the extension settings.');
-        }
-
-        await logApiError(createResponse, config.apiKey);
-        throw new Error(apiErrorMessage(createResponse.status));
-      }
-
-      const roomData = await createResponse.json();
-
-      if (!roomData || !roomData.streamkey) {
-        throw new Error('Invalid room creation response - missing streamkey');
-      }
-
-      roomKey = roomData.streamkey;
-
-      // Extract additional room info from response
+    // A batch owns its destination even when the first request went unconfirmed.
+    const saved = batch && (await chrome.storage.session.get([batchKey]))[batchKey];
+    const target = saved?.replacing || saved?.pending || saved;
+    if (target && target !== roomKey) return { ...result, roomChanged: true, error: changedRoom };
+    // A pending destination is pinned, but only W2G or "They are there" confirms delivery.
+    const first = batch && !checked && (!target || !!saved.pending);
+    const creating = !roomKey || newRoom || saved?.replacing || (config.createNewRoom && !target);
+    if (creating) {
+      if (batch) result.hasRoom = false;
+      const data = await postToW2G('create.json', apiKey, { share: items[0].url });
+      if (!data?.streamkey) return { ...result, error: 'Invalid room creation response - missing streamkey' };
+      roomKey = data.streamkey;
+      result.sent = 1;
+      result.hasRoom = true;
+      if (batch) await chrome.storage.session.set({ [batchKey]: roomKey });
       const roomInfo = {
-        roomKey: roomKey,
-        streamkey: roomData.streamkey,
-        // W2G API may return access_key, room_id, or other useful data
-        accessKey: roomData.access_key || roomData.accesskey || null,
-        roomId: roomData.room_id || roomData.roomid || null,
+        roomKey, streamkey: roomKey,
+        accessKey: data.access_key || data.accesskey || null,
+        roomId: data.room_id || data.roomid || null,
         created: Date.now()
       };
-
-      // Save the room information
-      await chrome.storage.sync.set({
-        roomKey: roomKey,
-        roomInfo: roomInfo
-      });
-
-      // Room creation succeeded - this is a real, effectful confirmation
-      // that the API key is valid, so cache it.
-      await setApiKeyValidity(config.apiKey, true);
-
-      sent = 1;
-
-      // Build room URL - always use short format with streamkey
-      const w2gUrl = `https://w2g.tv/?r=${roomKey}`;
-
-      newRoomUrl = w2gUrl;
-
-      // Open the new room
-      await chrome.tabs.create({ url: w2gUrl });
-
-      // Remaining items go into the freshly created room
-      if (items.length > 1) {
-        const restResponse = await addItemsToRoom(config.apiKey, roomKey, items.slice(1));
-        if (!restResponse.ok) {
-          await logApiError(restResponse, config.apiKey);
-          return {
-            success: false,
-            error: `Room created with 1 of ${items.length} videos; ${items.length - 1} remain queued`,
-            sent: 1,
-            roomKey: roomKey,
-            roomUrl: w2gUrl
-          };
-        }
+      const current = await chrome.storage.sync.get(['roomKey', 'recentRooms']);
+      if (current.roomKey !== config.roomKey) {
+        const recentRooms = [...new Set([current.roomKey, roomKey, ...(current.recentRooms || [])].filter(Boolean))].slice(0, 6);
+        await chrome.storage.sync.set({ recentRooms });
+      } else {
+        await chrome.storage.sync.set({ roomKey, roomInfo });
+        await chrome.tabs.create({ url: 'https://w2g.tv/?r=' + roomKey });
       }
-
-      return {
-        success: true,
-        message: items.length > 1 ? `Created new W2G room with ${items.length} videos!` : 'Created new W2G room with video!',
-        action: 'created_room',
-        roomUrl: w2gUrl,
-        roomKey: roomKey,
-        count: items.length,
-        sent: items.length,
-        accessKey: roomInfo.accessKey
-      };
-
-    } else {
-      // Add videos to existing room's playlist
-      const response = await addItemsToRoom(config.apiKey, roomKey, items);
-
-      if (!response.ok) {
-        await logApiError(response, config.apiKey);
-
-        if (response.status === 401) {
-          // Unauthorized: the key itself is invalid. Unlike 403 below, this
-          // is not room-ownership related - cache it as a real result.
-          await setApiKeyValidity(config.apiKey, false);
-          throw new Error('Invalid API key. Please check your API key in the extension settings.');
-        }
-
-        if (response.status === 403) {
-          // If forbidden, room doesn't belong to user - create a new room instead
-          // Show notification explaining what happened
-          await showNotification('Room access denied. Creating new room...', 'info');
-
-          // The new room replaces the saved one only once it exists. If the user
-          // switched rooms meanwhile, the videos go to that one instead
-          const current = await chrome.storage.sync.get(['roomKey']);
-          return postItems(items, current.roomKey === roomKey);
-        }
-        throw new Error(apiErrorMessage(response.status));
-      }
-
-      // Build room URL - always use short format with streamkey
-      const w2gUrl = `https://w2g.tv/?r=${roomKey}`;
-
-      // Find W2G tab if it exists (for tabFocused status)
-      const tabs = await chrome.tabs.query({ url: '*://w2g.tv/*' });
-      const w2gTab = tabs.find(tab => tab.url && tab.url.includes(roomKey));
-
-      // Auto-focus W2G tab (commented out - user preference)
-      // if (w2gTab) {
-      //   await chrome.tabs.update(w2gTab.id, { active: true });
-      // }
-
-      return {
-        success: true,
-        message: items.length > 1 ? `${items.length} videos added to W2G playlist!` : 'Video added to W2G playlist!',
-        action: 'added_to_playlist',
-        roomUrl: w2gUrl,
-        roomKey: roomKey,
-        count: items.length,
-        sent: items.length,
-        tabFocused: !!w2gTab
-      };
+      await setApiKeyValidity(apiKey, true);
+      await noteRoom(roomKey, items[0].title, true);
+    } else if (first && !target) {
+      await chrome.storage.session.set({ [batchKey]: { pending: roomKey } });
+    } else if (checked && saved?.pending) {
+      await chrome.storage.session.set({ [batchKey]: roomKey });
     }
 
-  } catch (error) {
-    console.error('Error sending to W2G:', error);
-    const late = error.name === 'TimeoutError';
-    return { success: false, error: late ? 'Watch2Gether is taking too long. Check the room before sending again.' : error.message, sent, roomUrl: newRoomUrl };
+    if (items.length > result.sent) {
+      if (batch && (await chrome.storage.sync.get(['roomKey'])).roomKey !== roomKey) {
+        return { ...result, roomChanged: true, error: changedRoom };
+      }
+      try {
+        await postToW2G(roomKey + '/playlists/current/playlist_items/sync_update', apiKey, {
+          add_items: items.slice(result.sent)
+        });
+      } catch (failure) {
+        // Only the first request can replace a refused playlist destination.
+        // Remember the pending creation in case its answer never arrives.
+        if (failure.status === 403 && first && !creating) {
+          await chrome.storage.session.set({ [batchKey]: { replacing: roomKey } });
+          return postItems(items, { batch });
+        }
+        if (failure.status === 403 && !creating && !batch) {
+          await showNotification('Room access denied. Creating new room...', 'info');
+          const current = await chrome.storage.sync.get(['roomKey']);
+          return postItems(items, { tabId }, current.roomKey === roomKey);
+        }
+        throw failure;
+      }
+      result.sent = items.length;
+      if (first && !creating) await chrome.storage.session.set({ [batchKey]: roomKey });
+      if (!creating) await noteRoom(roomKey, items[0].title, false);
+    }
+    result.success = true;
+    if (batch) return { ...result, error: null };
+
+    if (single && !creating) {
+      const { recentSends = [] } = await chrome.storage.session.get(['recentSends']);
+      result.sendId = crypto.randomUUID();
+      recentSends.unshift({ sendId: result.sendId, tabId, url: canonicalVideoUrl(items[0].url), roomKey });
+      await chrome.storage.session.set({ recentSends: recentSends.slice(0, 20) });
+      result.canPlayNow = true;
+    }
+    if (!creating) {
+      const tabs = await chrome.tabs.query({ url: '*://w2g.tv/*' });
+      result.tabFocused = tabs.some(tab => tab.url?.includes(roomKey));
+    }
+    const count = items.length;
+    const message = creating
+      ? (count > 1 ? `Created new W2G room with ${count} videos!` : 'Created new W2G room with video!')
+      : (count > 1 ? `${count} videos added to W2G playlist!` : 'Video added to W2G playlist!');
+    return { ...result, count, action: creating ? 'created_room' : 'added_to_playlist', message };
+  } catch (failure) {
+    const error = !batch && result.sent === 1 && failure.status
+      ? `Room created with 1 of ${items.length} videos; ${items.length - 1} remain queued`
+      : failure.error || 'Could not finish the send. Check the room.';
+    return { ...result, success: false, uncertain: !!failure.uncertain, error };
   }
+}
+
+function playNow(videoUrl, tabId, sendId) {
+  return inOrder(async () => {
+    const url = canonicalVideoUrl(videoUrl);
+    const { recentSends = [] } = await chrome.storage.session.get(['recentSends']);
+    const send = sendId && recentSends.find(s => s.sendId === sendId && s.tabId === tabId && s.url === url);
+    if (!url || !send) return { success: false, error: 'This video is no longer available to play.' };
+    const { apiKey } = await chrome.storage.sync.get(['apiKey']);
+    if (!apiKey) return { success: false, error: missingKey };
+    try {
+      await postToW2G(send.roomKey + '/sync_update', apiKey, { item_url: url });
+      return { success: true, error: null };
+    } catch (failure) {
+      return { success: false, error: failure.error || 'Could not play the video.' };
+    }
+  });
 }
 
 /**
@@ -525,6 +457,26 @@ function serial(fn) {
   return p;
 }
 
+function noteRoom(key, title, created) {
+  return serial(async () => {
+    const { roomKey, recentRooms = [] } = await chrome.storage.sync.get(['roomKey', 'recentRooms']);
+    const { roomNotes = {} } = await chrome.storage.local.get(['roomNotes']);
+    const keep = new Set([roomKey, ...recentRooms]);
+    let changed = false;
+    for (const old of Object.keys(roomNotes)) {
+      if (!keep.has(old)) {
+        delete roomNotes[old];
+        changed = true;
+      }
+    }
+    if (key && keep.has(key) && !Object.hasOwn(roomNotes, key)) {
+      roomNotes[key] = { title, created, at: Date.now() };
+      changed = true;
+    }
+    if (changed) await chrome.storage.local.set({ roomNotes });
+  });
+}
+
 async function getQueue() {
   const { queue } = await chrome.storage.local.get(['queue']);
   return Array.isArray(queue) ? queue : [];
@@ -543,7 +495,7 @@ function queueAdd(videoUrl, videoTitle) {
     if (queue.length >= QUEUE_MAX) {
       return { success: false, error: `Queue is full (${QUEUE_MAX} videos)` };
     }
-    queue.push({ url, title: videoTitle || '', added: Date.now() });
+    queue.push({ url, title: await videoTitleFor({ url, title: videoTitle }), added: Date.now() });
     await chrome.storage.local.set({ queue });
     return { success: true, count: queue.length, duplicate: false };
   });
@@ -577,15 +529,13 @@ async function queueSend() {
   }
   sendingQueue = true;
   try {
-    const snapshot = await getQueue();
-    if (snapshot.length === 0) {
-      return { success: false, error: 'Queue is empty' };
-    }
-    const result = await sendItems(snapshot.map(i => ({ url: i.url, title: i.title })));
+    const snapshot = serial(getQueue);
+    const result = await sendItems(snapshot);
     if (result.sent > 0) {
-      const delivered = new Set(snapshot.slice(0, result.sent).map(i => i.url));
+      const delivered = (await snapshot).slice(0, result.sent);
       await serial(async () => {
-        await chrome.storage.local.set({ queue: (await getQueue()).filter(i => !delivered.has(i.url)) });
+        const queue = (await getQueue()).filter(i => !delivered.some(d => d.url === i.url && d.added === i.added));
+        await chrome.storage.local.set({ queue });
       });
     }
     return result;
@@ -640,8 +590,9 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
         await chrome.storage.sync.set({ recentRooms: list });
       });
     }
+    if (area === 'sync' && (changes.roomKey || changes.recentRooms)) await noteRoom();
   } catch (error) {
-    console.error('storage.onChanged error:', error);
+    console.error('storage.onChanged error:');
   }
 });
 
@@ -674,9 +625,10 @@ async function actOnVideo(send, rawUrl, title, tabId) {
     return;
   }
   if (send) {
-    const r = await sendItems([{ url, title }], tabId);
+    const r = await handleSendToW2G(url, title, tabId);
     flashBadge(r.success);
-    await showNotification(r.success ? r.message : r.error, r.success ? 'success' : 'error', undefined, r.success && !!r.roomUrl);
+    const message = r.canPlayNow ? 'Added: ' + r.title : r.message;
+    await showNotification(r.success ? message : r.error, r.success ? 'success' : 'error', tabId, r.success && r.hasRoom, r.canPlayNow ? url : null, r.sendId);
   } else {
     const r = await queueAdd(url, title);
     flashBadge(r.success);
@@ -696,7 +648,7 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
     isLink ? info.linkUrl : info.pageUrl,
     isLink ? '' : pageTitle(tab),
     tab && tab.id
-  ).catch(error => console.error('Context menu error:', error));
+  ).catch(error => console.error('Context menu error:'));
 });
 
 chrome.commands.onCommand.addListener(async (command, tab) => {
@@ -709,7 +661,7 @@ chrome.commands.onCommand.addListener(async (command, tab) => {
     }
     await actOnVideo(command === 'send-video', tab.url, pageTitle(tab), tab.id);
   } catch (error) {
-    console.error('Command error:', error);
+    console.error('Command error:');
   }
 });
 
@@ -782,8 +734,8 @@ async function checkApiKeyValid() {
     };
 
   } catch (error) {
-    console.error('Error checking API key validity:', error);
-    return { valid: false, hasApiKey: false, error: error.message };
+    console.error('Error checking API key validity:');
+    return { valid: false, hasApiKey: false, error: 'Could not complete the request.' };
   }
 }
 
@@ -849,59 +801,8 @@ async function handleGoToRoom(roomUrl) {
     }
 
   } catch (error) {
-    console.error('Error navigating to W2G room:', error);
-    return { success: false, error: error.message };
-  }
-}
-
-/**
- * Copies text to clipboard by injecting script into active YouTube tab
- * This approach works better than offscreen documents as the YouTube tab has user focus
- *
- * @param {string} text - The text to copy
- * @returns {Promise<void>}
- */
-async function copyToClipboard(text) {
-  try {
-    // Find active tab - try YouTube first, then W2G
-    let tabs = await chrome.tabs.query({ url: '*://*.youtube.com/*', active: true, currentWindow: true });
-
-    if (tabs.length === 0) {
-      // Try W2G tabs
-      tabs = await chrome.tabs.query({ url: '*://w2g.tv/*', active: true, currentWindow: true });
-    }
-
-    if (tabs.length === 0) {
-      // Try any YouTube tab
-      tabs = await chrome.tabs.query({ url: '*://*.youtube.com/*' });
-    }
-
-    if (tabs.length === 0) {
-      // Try any W2G tab
-      tabs = await chrome.tabs.query({ url: '*://w2g.tv/*' });
-    }
-
-    if (tabs.length === 0) {
-      // No suitable tabs found - skip clipboard copy silently
-      console.log('No YouTube or W2G tabs found for clipboard copy');
-      return;
-    }
-
-    const tabId = tabs[0].id;
-
-    // Inject and execute clipboard write in the tab context
-    await chrome.scripting.executeScript({
-      target: { tabId: tabId },
-      func: (textToCopy) => {
-        return navigator.clipboard.writeText(textToCopy)
-          .then(() => ({ success: true }))
-          .catch(err => ({ success: false, error: err.message }));
-      },
-      args: [text]
-    });
-  } catch (error) {
-    console.error('Error copying to clipboard:', error);
-    // Don't throw - clipboard is a nice-to-have feature
+    console.error('Error navigating to W2G room:');
+    return { success: false, error: 'Could not complete the request.' };
   }
 }
 
@@ -916,7 +817,7 @@ async function copyToClipboard(text) {
  * @param {boolean} [goToRoom] - Offer a "Go to Room" button (success notices only)
  * @returns {Promise<void>}
  */
-async function showNotification(message, type = 'info', tabId, goToRoom = false) {
+async function showNotification(message, type = 'info', tabId, goToRoom = false, videoUrl = null, sendId) {
   try {
     // The given tab, else the active YouTube tabs
     const tabs = tabId ? [{ id: tabId }] : await chrome.tabs.query({ url: '*://*.youtube.com/*', active: true });
@@ -927,12 +828,13 @@ async function showNotification(message, type = 'info', tabId, goToRoom = false)
         action: 'showNotification',
         message: message,
         type: type,
-        goToRoom: !!goToRoom
+        goToRoom: !!goToRoom,
+        ...(videoUrl && { videoUrl, sendId, canPlayNow: true })
       }).catch(() => {
         // Content script may not be loaded yet
       });
     }
   } catch (error) {
-    console.error('Error showing notification:', error);
+    console.error('Error showing notification:');
   }
 }

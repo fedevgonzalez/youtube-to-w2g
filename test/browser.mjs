@@ -10,6 +10,7 @@ import { chromium } from 'playwright';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { matchesTitle, matchesPlaylist } from './browser-checks.mjs';
 
 const repo = process.env.Y2W_EXT_DIR || resolve(import.meta.dirname, '..'); // Y2W_EXT_DIR: another copy of the extension (to prove the test fails on a broken one)
 const SEARCH = 'https://www.youtube.com/results?search_query=lofi+music';
@@ -107,7 +108,7 @@ try {
   const openPopup = async () => {
     const page = await ctx.newPage();
     await page.goto(popupUrl);
-    await page.waitForSelector('#apiKey');
+    await page.waitForSelector('#apiKey:visible, #mainView:visible');
     return page;
   };
 
@@ -116,6 +117,7 @@ try {
     const page = await openPopup();
     check(`${label}: key field is masked`, await page.getAttribute('#apiKey', 'type') === 'password');
     check(`${label}: Tab reaches the key field`, await tabTo(page, '#apiKey'));
+    await page.keyboard.press('Control+a');
     await page.keyboard.type(FAKE_KEY);
     check(`${label}: typed key is masked`, await page.getAttribute('#apiKey', 'type') === 'password');
     check(`${label}: Tab reaches "Show key"`, await tabTo(page, '#toggleApiKey'));
@@ -123,12 +125,13 @@ try {
     check(`${label}: button reveals the key`, await page.getAttribute('#apiKey', 'type') === 'text' && (await page.inputValue('#apiKey')) === FAKE_KEY);
     await page.keyboard.press('Enter');
     check(`${label}: button hides the key again`, await page.getAttribute('#apiKey', 'type') === 'password');
-    check(`${label}: Tab reaches "Save Settings"`, await tabTo(page, 'button[type=submit]'));
+    check(`${label}: Tab reaches "Save"`, await tabTo(page, 'button[type=submit]'));
     await page.keyboard.press('Enter');
     // the status is written after two storage writes: wait for it instead of racing it
     const saved = await page.waitForFunction(() => /Settings saved/.test(document.querySelector('#status')?.textContent || ''), null, { timeout: 8000 }).then(() => true).catch(() => false);
     check(`${label}: saved message`, saved, saved ? '' : await page.textContent('#status'));
-    await page.waitForEvent('close', { timeout: 5000 }); // the popup closes itself
+    check(`${label}: stays open on the room view`, await page.isVisible('#mainView') && !await page.isVisible('#apiKey'));
+    await page.close();
   }
 
   const yt = await ctx.newPage();
@@ -151,8 +154,6 @@ try {
   } else {
     const buttons = yt.locator('.w2g-thumbnail-button');
     const cdp = await ctx.newCDPSession(yt);
-    // headless tabs are never "focused", which would block the clipboard auto-copy; a person's tab is
-    await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
     const extensionPopupOpen = async () => {
       const { targetInfos } = await cdp.send('Target.getTargets');
       return targetInfos.some(t => t.url === popupUrl) || ctx.pages().some(p => p.url() === popupUrl);
@@ -198,6 +199,9 @@ try {
     await saveKeyWithKeyboard('1 popup');
     {
       const page = await openPopup();
+      check('1 popup: keyboard reaches Settings', await tabTo(page, '#settings'));
+      await page.keyboard.press('Enter');
+      await page.waitForSelector('#apiKey');
       check('1 popup: key still there after reopening, masked', (await page.inputValue('#apiKey')) === FAKE_KEY && (await page.getAttribute('#apiKey', 'type')) === 'password');
       await page.close();
     }
@@ -225,7 +229,8 @@ try {
       check('4 rejected key: it says the key is invalid', got.some(t => /invalid/i.test(t)), got.join(' | '));
       check('4 rejected key: no retry loop', api.calls.length === 1, `apiCalls=${api.calls.length}`);
       const page = await openPopup();
-      check('4 rejected key: popup says the saved key was rejected', /rejected/.test(await page.textContent('#status')), await page.textContent('#status'));
+      check('4 rejected key: the heading explains the rejection', await page.textContent('#formTitle') === 'W2G rejected your API key' &&
+        !await page.textContent('#status'), await page.textContent('#formTitle'));
       await page.close();
     }
 
@@ -238,6 +243,7 @@ try {
       const createdCard = await clickCard(3);
       const got = (await waitNotifs(yt, before + 1)).slice(before);
       check('3 no room: says a new room was created', got.some(t => /New W2G room created/.test(t)), got.join(' | '));
+      check('3 no room: no Play now', await yt.getByRole('button', { name: 'Play now', exact: true }).count() === 0);
       const create = api.calls.find(c => c.url.endsWith('/rooms/create.json'));
       const clickedVideo = await cardUrl(createdCard);
       // /shorts/ID and /watch?v=ID are the same video
@@ -255,6 +261,8 @@ try {
       await yt.bringToFront();
       await yt.waitForTimeout(500);
       const page = await openPopup();
+      check('3 no room: main view now shows the room', await page.isVisible('#openRoom') && await page.isVisible('#copyLink'));
+      await page.click('#settings');
       check('3 no room: room link kept in settings', (await page.inputValue('#roomKey')) === FAKE_ROOM, `roomKey=${await page.inputValue('#roomKey')}`);
       await page.close();
     }
@@ -273,7 +281,6 @@ try {
       api.calls = [];
       const sentCard = await clickCard(roomCard);
       const got = (await waitNotifs(yt, before + 1)).slice(before);
-      check('3 room: says the video was added', got.some(t => /^Video added to (W2G )?playlist!$/.test(t)), got.join(' | '));
       const call = api.calls[0];
       const href = await yt.evaluate((i) => document.querySelectorAll('.w2g-thumbnail-button')[i].closest('a').getAttribute('href'), sentCard);
       // the extension sends a short as its watch page: same video, same address
@@ -282,7 +289,25 @@ try {
       check('3 room: sent to the saved room', call?.url.includes(`/rooms/${FAKE_ROOM}/playlists/current/playlist_items/sync_update`), call?.url);
       check('3 room: item URL is the thumbnail video', call?.body?.add_items?.[0]?.url === expectedUrl, `sent=${call?.body?.add_items?.[0]?.url} expected=${expectedUrl} card=${href}`);
       check('3 room: item title is the title on the page', !!title && call?.body?.add_items?.[0]?.title === title, `sent=${call?.body?.add_items?.[0]?.title} page=${title}`);
-      note('3 room: other notices on the page', 'INFO', got.filter(t => !/Video added/.test(t)).join(' | '));
+      check('3 room: says which video was added', !!title && got.includes('Added: ' + title), got.join(' | '));
+      note('3 room: other notices on the page', 'INFO', got.filter(t => !t.startsWith('Added: ')).join(' | '));
+      const notice = yt.locator('.w2g-notification').last();
+      const action = name => notice.getByRole('button', { name, exact: true });
+      check('3 room: both actions', await action('Play now').isVisible() && await action('Go to Room').isVisible());
+      await action('Play now').click({ timeout: 3000 });
+      const confirm = notice.getByRole('button', { name: 'Play for everyone' });
+      check('3 room: protects the room from a double click', await confirm.isDisabled() &&
+        await notice.getByText('This changes the video for everyone in the room.', { exact: true }).isVisible());
+      await notice.getByRole('button', { name: 'Cancel' }).click();
+      check('3 room: cancel keeps the same video', api.calls.length === 1 && await action('Play now').isVisible());
+      await action('Play now').press('Enter');
+      await confirm.click();
+      await notice.getByText('Playing now in the room', { exact: true }).waitFor({ timeout: 5000 });
+      const played = api.calls[1];
+      check('3 room: Play now changes playback once', api.calls.length === 2 &&
+        played?.url === `https://api.w2g.tv/rooms/${FAKE_ROOM}/sync_update` &&
+        played.body.item_url === expectedUrl && played.body.w2g_api_key === FAKE_KEY, played?.url);
+      await yt.mouse.move(1275, 895);
     }
 
     // 8. Animated preview: YouTube lays one <ytd-video-preview> over the card under the pointer. With the
@@ -333,7 +358,7 @@ try {
       await yt.waitForTimeout(1500);
       api.mode = 'ok';
       check('9 quick clicks: the three videos go out, in order and once each', JSON.stringify(api.calls.map((c) => c.body?.add_items?.map((i) => i.url).join())) === JSON.stringify(cards.map((c) => WATCH_URL(videoId(c.href)))), `sent=${JSON.stringify(api.calls.map((c) => c.body?.add_items?.[0]?.title))}`);
-      check('9 quick clicks: one notice per video, with its title, all on screen', got.length === 3 && shown === 3 && cards.every((c, i) => got[i].startsWith(`${c.title}: Video added`)), `shown=${shown} ${JSON.stringify(got)}`);
+      check('9 quick clicks: one notice per video, with its title, all on screen', got.length === 3 && shown === 3 && cards.every((c, i) => got[i] === 'Added: ' + c.title), `shown=${shown} ${JSON.stringify(got)}`);
       if (process.env.Y2W_SHOT) await yt.screenshot({ path: process.env.Y2W_SHOT });
     }
 
@@ -371,9 +396,8 @@ try {
       await yt.waitForTimeout(1500);
       const workersAfter = await swCount();
       check('5 worker restart: worker was stopped and came back', stopped && workersAfter > 0, `how=${how} stopped=${stopped} workersBefore=${workersBefore} workersAfter=${workersAfter}`);
-      check('5 worker restart: the new send still works', got.some(t => /Video added/.test(t)) && api.calls.length === 1, got.join(' | ') + ` apiCalls=${api.calls.length}`);
-      check('5 worker restart: no repeated notices', (await notifs(yt)).length === total + 1 && (await autoCopy()) === copies, `new=${JSON.stringify(got)} autoCopy ${copies} -> ${await autoCopy()}`);
-      note('5 worker restart: auto-copy notices on this tab so far', 'INFO', `${copies} (the room tab was the active one when the room was created, so the notice had nowhere to show)`);
+      check('5 worker restart: the new send still works', got.includes('Added: ' + api.calls[0]?.body.add_items?.[0].title) && api.calls.length === 1, got.join(' | ') + ` apiCalls=${api.calls.length}`);
+      check('5 worker restart: no repeated notices', (await notifs(yt)).length === total + 1 && copies === 0 && (await autoCopy()) === 0, `new=${JSON.stringify(got)} autoCopy ${copies} -> ${await autoCopy()}`);
     }
 
     // 6. Title on a video page
@@ -406,9 +430,9 @@ try {
       await sendBtn.click({ force: true, timeout: 15000 });
       const got2 = (await waitNotifs(page, before2 + 1)).slice(before2);
       const copiesOnPage = (await notifs(page)).slice(before).filter(t => /Auto-copy/.test(t)).length;
-      check('6 video page: a second send does not repeat the auto-copy notice (once per tab)', got2.some(t => /Video added/.test(t)) && copiesOnPage === 1, `second=${JSON.stringify(got2)} autoCopyNotices=${copiesOnPage}`);
+      check('6 video page: neither send shows an auto-copy notice', got2.includes('Added: ' + api.calls[1]?.body.add_items?.[0].title) && copiesOnPage === 0, `second=${JSON.stringify(got2)} autoCopyNotices=${copiesOnPage}`);
       const item = api.calls[0]?.body?.add_items?.[0];
-      check('6 video page: player button sends the video', !!item && got.some(t => /Video added/.test(t)), `${got.join(' | ')} button=${buttonState}`);
+      check('6 video page: player button sends the video', !!item && got.includes('Added: ' + item.title), `${got.join(' | ')} button=${buttonState}`);
       check('6 video page: title matches YouTube', !!item && (item.title === pageTitles.h1 || item.title === pageTitles.tab) && item.url === videoUrl, `sent=${item?.title} | h1=${pageTitles.h1} | tab=${pageTitles.tab} | url=${item?.url}`);
 
       // 6. Suggested videos beside the player: the title must come without the duration YouTube appends for screen readers
@@ -420,10 +444,11 @@ try {
         for (let i = 0; i < Math.min(await hosts.count(), 4); i++) {
           const card = await hosts.nth(i).evaluate((el) => ({ href: el.getAttribute('href'), title: el.closest('yt-lockup-view-model').querySelector('h3')?.textContent.trim() }));
           api.calls = [];
-          await hosts.nth(i).locator('.w2g-thumbnail-button').evaluate((el) => el.click());
-          await page.waitForTimeout(900);
+          const thumbnail = hosts.nth(i).locator('.w2g-thumbnail-button');
+          await thumbnail.evaluate((el) => el.click());
+          await hosts.nth(i).locator('.w2g-thumbnail-button.processing').waitFor({ state: 'detached', timeout: 8000 });
           const item = api.calls[0]?.body?.add_items?.[0];
-          results.push({ ok: !!card.title && item?.title === card.title && item?.url === WATCH_URL(videoId(card.href)), sent: item?.title, card });
+          results.push({ ok: matchesTitle(card, item) && item?.url === WATCH_URL(videoId(card.href)), sent: item?.title, card });
         }
         if (!results.length) note(`6 side column (${hl})`, 'INCONCLUSIVE', 'YouTube showed no suggested videos');
         else check(`6 side column (${hl}): bare titles`, results.every(r => r.ok), JSON.stringify(results.filter(r => !r.ok)));
@@ -485,6 +510,63 @@ try {
         ...await shorts.evaluate(() => [...document.querySelectorAll('a[href*="/shorts/"]')].map(a => a.getAttribute('href'))),
         ...await shorts.evaluate(() => [...document.querySelectorAll('a[href*="/watch?v="]')].map(a => a.getAttribute('href'))),
       ].map(videoId).filter(Boolean))].slice(0, 12);
+      const short = await shorts.locator('a[href^="/shorts/"]').first().getAttribute('href', { timeout: 3000 }).catch(() => null);
+      if (!short) note('10 Short', 'INCONCLUSIVE', 'No Short in search results');
+      else {
+        await shorts.goto(new URL(short, SEARCH).href, { waitUntil: 'domcontentloaded' });
+        await shorts.waitForSelector('reel-action-bar-view-model', { timeout: 15000 }).catch(() => {});
+        if (!await shorts.locator('reel-action-bar-view-model:visible').count()) note('10 Short', 'INCONCLUSIVE', 'No action column');
+        else {
+          const send = shorts.locator('reel-action-bar-view-model').getByRole('button', { name: 'Send to Watch2Gether', exact: true });
+          await send.waitFor({ timeout: 5000 });
+          const shape = await send.evaluate(b => [b.offsetWidth, b.offsetHeight, b.innerText.trim()]);
+          check('10 Short: one action matching its neighbors', await send.count() === 1 && shape.join() === '48,78,W2G', shape.join());
+          api.calls = [];
+          const expected = WATCH_URL(videoId(shorts.url()));
+          await send.dblclick();
+          await shorts.locator('.w2g-notification-message').filter({ hasText: 'Added: ' }).waitFor({ timeout: 8000 });
+          const sent = api.calls[0]?.body.add_items?.[0];
+          check('10 Short: one send of the current video with a title', api.calls.length === 1 &&
+            sent?.url === expected && !!sent.title && (await shorts.locator('.w2g-notification-message').last().textContent()) === 'Added: ' + sent.title, sent?.url);
+        }
+      }
+      await shorts.goto('https://www.youtube.com/results?search_query=blender+open+movies&sp=EgIQAw%253D%253D', { waitUntil: 'domcontentloaded' });
+      const foundId = await shorts.waitForFunction(() => [...document.querySelectorAll('a[href*="list=PL"]')]
+        .map(a => new URL(a.href).searchParams.get('list')).find(id => id?.startsWith('PL')), null, { timeout: 10000 }).then(h => h.jsonValue()).catch(() => null);
+      for (const [label, url, minimum] of [
+        ['11 playlist', foundId && 'https://www.youtube.com/playlist?list=' + encodeURIComponent(foundId), 1],
+        ['12 long playlist', 'https://www.youtube.com/playlist?list=PL2ksDap3jYZs-YQyaxFTZ7Gs0om2MpMbL', 101]
+      ]) {
+        if (!url) {
+          note(label, 'INCONCLUSIVE', 'No playlist in search results');
+          continue;
+        }
+        const listId = new URL(url).searchParams.get('list');
+        await shorts.goto(url, { waitUntil: 'domcontentloaded' });
+        const rows = shorts.locator(':is(yt-lockup-view-model,ytd-playlist-video-renderer):visible')
+          .filter({ has: shorts.locator(`a[href*="list=${listId}"]`) });
+        await rows.first().waitFor({ timeout: 15000 }).catch(() => {});
+        if (!await rows.count()) note(label, 'INCONCLUSIVE', 'No playlist rows');
+        else {
+          const send = shorts.getByRole('button', { name: /^Send (the whole list|\d+ videos?) to W2G$/ });
+          await send.waitFor({ timeout: 5000 });
+          check(label + ': one button under visible actions', await send.count() === 1 &&
+            await send.evaluate(b => b.parentElement.previousElementSibling?.offsetWidth > 0));
+          api.calls = [];
+          api.mode = 'slow';
+          await send.press('Enter');
+          await shorts.getByRole('button', { name: 'Stop', exact: true }).waitFor({ timeout: 5000 });
+          const status = shorts.locator('.w2g-playlist [role=status]');
+          await status.filter({ hasText: /^Sent \d+ videos?\b/ }).waitFor({ timeout: 60000 });
+          api.mode = 'ok';
+          const expected = (await rows.evaluateAll(rows => rows.map(r => r.querySelector('a[href*="/watch?"],a[href*="/shorts/"]')?.href)))
+            .map(videoId).filter(Boolean).slice(0, 500).map(WATCH_URL);
+          check(label + ': in order, once, batches of 25, no playback', matchesPlaylist(api.calls, expected, minimum) &&
+            api.calls.every(c => c.url.endsWith('/rooms/' + FAKE_ROOM + '/playlists/current/playlist_items/sync_update')) &&
+            (await status.textContent()).startsWith('Sent ' + expected.length + ' video') &&
+            await shorts.getByRole('button', { name: 'Play now' }).count() === 0, await status.textContent());
+        }
+      }
       await shorts.close();
       const attempts = [];
       let reached = null;

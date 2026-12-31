@@ -1,230 +1,207 @@
-/**
- * Popup Script for Y2W (YouTube to Watch2Gether) Extension
- * 
- * Manages the extension's configuration popup interface:
- * - Loading and saving API credentials
- * - Validating user input
- * - Providing visual feedback for save operations
- * 
- * @file popup.js
- */
-
 document.addEventListener('DOMContentLoaded', async () => {
-  const form = document.getElementById('settingsForm');
-  const apiKeyInput = document.getElementById('apiKey');
-  const roomKeyInput = document.getElementById('roomKey');
-  const autoSyncCheckbox = document.getElementById('autoSync');
-  const autoCopyCheckbox = document.getElementById('autoCopy');
-  const quickJoinCheckbox = document.getElementById('quickJoin');
-  const statusDiv = document.getElementById('status');
+  const el = id => document.getElementById(id);
+  const key = el('apiKey');
+  const room = el('roomKey');
+  const status = el('status');
+  let settings, notes, roomEdited, revision = 0;
 
-  // The API key field is masked; this button reveals it and hides it again.
-  const toggleApiKey = document.getElementById('toggleApiKey');
-  toggleApiKey.addEventListener('click', () => {
-    const reveal = apiKeyInput.type === 'password';
-    apiKeyInput.type = reveal ? 'text' : 'password';
-    toggleApiKey.textContent = reveal ? 'Hide key' : 'Show key';
-  });
-
-  // Load existing settings with defaults
-  const settings = await chrome.storage.sync.get(['apiKey', 'roomKey', 'autoSync', 'autoCopy', 'quickJoin']);
-  if (settings.apiKey) {
-    apiKeyInput.value = settings.apiKey;
-  }
-  if (settings.roomKey) {
-    roomKeyInput.value = settings.roomKey;
-  }
-  // Set toggle defaults: autoSync=true, autoCopy=true, quickJoin=false
-  autoSyncCheckbox.checked = settings.autoSync !== undefined ? settings.autoSync : true;
-  autoCopyCheckbox.checked = settings.autoCopy !== undefined ? settings.autoCopy : true;
-  quickJoinCheckbox.checked = settings.quickJoin !== undefined ? settings.quickJoin : false;
-
-  // If a previous real request already proved the saved key invalid,
-  // surface that here instead of staying silent (no network request -
-  // just reads the cache background.js keeps from real usage).
-  if (settings.apiKey) {
-    chrome.runtime.sendMessage({ action: 'checkApiKeyValid' }, (response) => {
-      if (chrome.runtime.lastError) {
-        return;
-      }
-      if (response && response.hasApiKey && !response.valid) {
-        showStatus('Your saved API key was rejected by W2G. Please check it and save again.', 'error');
-      }
-    });
+  function day(at) {
+    const date = new Date(at);
+    const calendar = d => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
+    const days = (calendar(new Date()) - calendar(date)) / 86400000;
+    if (days === 0) return 'today';
+    if (days === 1) return 'yesterday';
+    return date.toLocaleDateString('en-US', days > 1 && days < 7
+      ? { weekday: 'long' } : { month: 'short', day: 'numeric', year: 'numeric' });
   }
 
-  // Queue: background owns the state (chrome.storage.local 'queue'); the popup
-  // renders it, sends commands as messages and live-updates via storage.onChanged.
-  const queueSection = document.getElementById('queueSection');
-  const queueList = document.getElementById('queueList');
+  const savedRoom = id => 'Saved room · ' + id.slice(0, 6);
 
-  function renderQueue(queue) {
-    queue = queue || [];
-    queueSection.hidden = queue.length === 0;
-    queueList.textContent = '';
-    for (const item of queue) {
-      const li = document.createElement('li');
+  function renderRooms() {
+    const { roomKey, recentRooms = [] } = settings;
+    const note = notes[roomKey];
+    let heading = 'No room yet';
+    let subtitle = 'Your next video opens one';
+    if (roomKey && note?.at) {
+      const time = new Date(note.at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+      heading = `Room ${note.created ? 'from' : 'used'} ${day(note.at)}, ${time}`;
+      subtitle = (note.created ? 'Started with ' : 'First video: ') + note.title;
+    } else if (roomKey) {
+      heading = savedRoom(roomKey);
+      subtitle = '';
+    }
+    el('heading').textContent = heading;
+    el('subtitle').textContent = el('subtitle').title = subtitle;
+    el('roomActions').hidden = !roomKey;
+
+    const others = recentRooms.filter(id => id && id !== roomKey).slice(0, 5);
+    el('earlier').hidden = !others.length;
+    el('recentRooms').replaceChildren();
+    for (const id of others) {
+      const button = document.createElement('button');
+      button.className = 'row';
       const title = document.createElement('span');
-      title.className = 'queue-title';
-      title.textContent = item.title || new URL(item.url).searchParams.get('v');
-      const remove = document.createElement('button');
-      remove.type = 'button';
-      remove.className = 'queue-remove';
-      remove.textContent = '×';
-      remove.title = 'Remove';
-      remove.addEventListener('click', () => {
-        chrome.runtime.sendMessage({ action: 'queueRemove', videoUrl: item.url });
-      });
-      li.append(title, remove);
-      queueList.append(li);
-    }
-  }
-
-  renderQueue((await chrome.storage.local.get(['queue'])).queue);
-  chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === 'local' && changes.queue) {
-      renderQueue(changes.queue.newValue);
-    }
-  });
-
-  const queueSendBtn = document.getElementById('queueSend');
-  const queueClearBtn = document.getElementById('queueClear');
-
-  queueSendBtn.addEventListener('click', () => {
-    showStatus('Sending queue...', 'info');
-    queueSendBtn.disabled = queueClearBtn.disabled = true;
-    try {
-      chrome.runtime.sendMessage({ action: 'queueSend' }, (response) => {
-        queueSendBtn.disabled = queueClearBtn.disabled = false;
-        if (chrome.runtime.lastError || !response) {
-          showStatus('Could not send the queue. Please try again.', 'error');
-        } else {
-          showStatus(response.success ? response.message : response.error, response.success ? 'success' : 'error');
+      const date = document.createElement('small');
+      title.textContent = title.title = notes[id]?.title || savedRoom(id);
+      const when = notes[id]?.at && day(notes[id].at);
+      date.textContent = when ? when[0].toUpperCase() + when.slice(1) : '';
+      button.append(title, date);
+      button.addEventListener('click', async () => {
+        try {
+          await chrome.storage.sync.set({ roomKey: id });
+          status.textContent = 'Room switched';
+          el('heading').focus();
+        } catch {
+          status.textContent = 'Could not switch rooms.';
         }
       });
-    } catch (error) {
-      // e.g. extension context invalidated: sendMessage throws synchronously
-      queueSendBtn.disabled = queueClearBtn.disabled = false;
-      showStatus('Could not send the queue. Please try again.', 'error');
+      el('recentRooms').append(button);
     }
-  });
-
-  queueClearBtn.addEventListener('click', () => {
-    try {
-      chrome.runtime.sendMessage({ action: 'queueClear' });
-    } catch (error) {
-      showStatus('Could not clear the queue. Please reopen the popup.', 'error');
-    }
-  });
-
-  // Recent rooms (kept by background.js): switch the active room key
-  const recentRooms = document.getElementById('recentRooms');
-  const recent = (await chrome.storage.sync.get(['recentRooms'])).recentRooms || [];
-  if (recent.length >= 2) {
-    for (const key of recent) {
-      recentRooms.add(new Option(key, key));
-    }
-    recentRooms.value = settings.roomKey || '';
-    if (recentRooms.value !== settings.roomKey) {
-      recentRooms.selectedIndex = -1;
-    }
-    recentRooms.hidden = false;
   }
-  recentRooms.addEventListener('change', async () => {
-    roomKeyInput.value = recentRooms.value;
-    await chrome.storage.sync.set({ roomKey: recentRooms.value });
-    showStatus(`Room switched to ${recentRooms.value}`, 'success');
+
+  async function command(action, message, videoUrl) {
+    try {
+      const result = await chrome.runtime.sendMessage(videoUrl ? { action, videoUrl } : { action });
+      status.textContent = result.success ? result.message || message : result.error;
+    } catch {
+      status.textContent = 'Could not complete the request. Reopen the popup and try again.';
+    }
+  }
+
+  function renderQueue(queue = []) {
+    const list = el('queueList');
+    const focused = [...list.children].findIndex(row => row.contains(document.activeElement));
+    el('queueSection').hidden = !queue.length;
+    el('queueSend').textContent = `Send ${queue.length} video${queue.length === 1 ? '' : 's'}`;
+    list.replaceChildren();
+    for (const item of queue) {
+      const row = document.createElement('li');
+      const title = document.createElement('span');
+      title.textContent = title.title = item.title?.trim() || 'YouTube video';
+      const remove = document.createElement('button');
+      remove.textContent = '×';
+      remove.setAttribute('aria-label', 'Remove ' + title.textContent);
+      remove.addEventListener('click', () => command('queueRemove', 'Video removed', item.url));
+      row.append(title, remove);
+      list.append(row);
+    }
+    if (focused >= 0) {
+      const next = list.children[Math.min(focused, queue.length - 1)];
+      (next?.lastElementChild || el('settings')).focus();
+    }
+  }
+
+  el('queueSend').addEventListener('click', async () => {
+    status.textContent = 'Sending queue…';
+    el('queueSend').disabled = el('queueClear').disabled = true;
+    await command('queueSend', 'Queue sent');
+    el('queueSend').disabled = el('queueClear').disabled = false;
+  });
+  el('queueClear').addEventListener('click', () => command('queueClear', 'Queue cleared'));
+  el('openRoom').addEventListener('click', () => command('goToRoom', 'Room opened'));
+  el('copyLink').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText('https://w2g.tv/?r=' + settings.roomKey);
+      status.textContent = 'Copied';
+    } catch {
+      status.textContent = 'Could not copy the link.';
+    }
   });
 
-  document.getElementById('shortcutsLink').addEventListener('click', (e) => {
+  function mask(hidden) {
+    key.type = hidden ? 'password' : 'text';
+    el('toggleApiKey').textContent = hidden ? 'Show key' : 'Hide key';
+  }
+
+  function showForm(setup) {
+    el('mainView').hidden = true;
+    el('settingsForm').hidden = false;
+    el('advanced').hidden = el('back').hidden = setup;
+    el('formTitle').textContent = !setup ? 'Settings' : settings.apiKey ? 'W2G rejected your API key' : 'W2G API key';
+    status.textContent = '';
+    key.required = setup && !settings.apiKey;
+    key.value = settings.apiKey || '';
+    mask(true);
+    room.value = settings.roomKey || '';
+    roomEdited = false;
+    el('autoSync').checked = settings.autoSync !== false;
+    el('quickJoin').checked = !!settings.quickJoin;
+  }
+
+  function showMain() {
+    el('settingsForm').hidden = true;
+    el('mainView').hidden = false;
+    status.textContent = '';
+    mask(true);
+  }
+
+  el('settings').addEventListener('click', () => {
+    showForm(false);
+    key.focus();
+  });
+  el('back').addEventListener('click', () => {
+    showMain();
+    el('settings').focus();
+  });
+  el('toggleApiKey').addEventListener('click', () => mask(key.type !== 'password'));
+  el('shortcutsLink').addEventListener('click', e => {
     e.preventDefault();
     chrome.tabs.create({ url: 'chrome://extensions/shortcuts' });
   });
-
-  // Save toggle states immediately when changed
-  autoSyncCheckbox.addEventListener('change', async () => {
-    await chrome.storage.sync.set({ autoSync: autoSyncCheckbox.checked });
-  });
-
-  autoCopyCheckbox.addEventListener('change', async () => {
-    await chrome.storage.sync.set({ autoCopy: autoCopyCheckbox.checked });
-  });
-
-  quickJoinCheckbox.addEventListener('change', async () => {
-    await chrome.storage.sync.set({ quickJoin: quickJoinCheckbox.checked });
-  });
-  
-  // Handle form submission
-  form.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    
-    const apiKey = apiKeyInput.value.trim();
-    const roomKey = roomKeyInput.value.trim();
-    
-    // If no API key provided, just save/clear settings
-    if (!apiKey) {
+  for (const id of ['autoSync', 'quickJoin']) {
+    el(id).addEventListener('change', async () => {
       try {
-        await chrome.storage.sync.set({
-          apiKey: '',
-          roomKey: roomKey
-        });
-        await chrome.storage.sync.remove(['apiKeyValid', 'apiKeyValidFor']);
-
-        showStatus('Settings cleared successfully!', 'success');
-
-        // Close popup after a short delay
-        setTimeout(() => {
-          window.close();
-        }, 1500);
-
-      } catch (error) {
-        console.error('Error saving settings:', error);
-        showStatus('Error saving settings: ' + error.message, 'error');
+        await chrome.storage.sync.set({ [id]: el(id).checked });
+        status.textContent = 'Settings saved';
+      } catch {
+        status.textContent = 'Could not save settings.';
       }
-      return;
-    }
-
-    // There is no side-effect-free way to validate a W2G API key (every
-    // documented endpoint creates or modifies a room), so we save directly
-    // and let the first real send confirm validity (see background.js
-    // handleSendToW2G / checkApiKeyValid).
+    });
+  }
+  room.addEventListener('input', () => { roomEdited = true; });
+  el('settingsForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    const values = { apiKey: key.value.trim() };
+    if (roomEdited) values.roomKey = room.value.trim();
     try {
-      await chrome.storage.sync.set({
-        apiKey: apiKey,
-        roomKey: roomKey
-      });
-      // Reset any cached validity from a previous key - it doesn't apply here.
+      await chrome.storage.sync.set(values);
       await chrome.storage.sync.remove(['apiKeyValid', 'apiKeyValidFor']);
-
-      showStatus("Settings saved! We'll confirm your API key the next time you send a video.", 'success');
-
-      // Close popup after a short delay
-      setTimeout(() => {
-        window.close();
-      }, 1500);
-
-    } catch (error) {
-      console.error('Error saving settings:', error);
-      showStatus('Error saving settings: ' + error.message, 'error');
+      await load(true);
+      status.textContent = values.apiKey ? 'Settings saved' : 'API key cleared';
+      (values.apiKey ? el('heading') : key).focus();
+    } catch {
+      status.textContent = 'Could not save settings.';
     }
   });
-  
-  /**
-   * Displays status messages in the popup UI
-   * 
-   * @param {string} message - The message to display
-   * @param {string} type - The message type ('success' or 'error')
-   */
-  function showStatus(message, type) {
-    statusDiv.textContent = message;
-    statusDiv.className = `status ${type}`;
-    
-    // Auto-hide error messages after 5 seconds
-    if (type === 'error') {
-      setTimeout(() => {
-        statusDiv.className = 'status';
-      }, 5000);
-    }
+
+  // Ignore reads overtaken by another storage change. Keep unsaved form edits.
+  async function load(selectView) {
+    const current = ++revision;
+    const [sync, local, validity] = await Promise.all([
+      chrome.storage.sync.get(['apiKey', 'roomKey', 'autoSync', 'quickJoin', 'recentRooms']),
+      chrome.storage.local.get(['queue', 'roomNotes']),
+      chrome.runtime.sendMessage({ action: 'checkApiKeyValid' })
+    ]);
+    if (current !== revision) return;
+    const keyChanged = settings?.apiKey !== sync.apiKey;
+    settings = sync;
+    notes = local.roomNotes || {};
+    renderRooms();
+    renderQueue(local.queue);
+    if (!settings.apiKey || validity?.valid === false) showForm(true);
+    else if (selectView || keyChanged || !el('settingsForm').hidden && el('advanced').hidden) showMain();
   }
-  
+
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === 'session') return;
+    if (!settings || changes.apiKey || changes.apiKeyValid || changes.apiKeyValidFor) return load(false);
+    if (changes.queue) renderQueue(changes.queue.newValue);
+    if (changes.roomNotes) notes = changes.roomNotes.newValue || {};
+    for (const id of ['roomKey', 'recentRooms', 'autoSync', 'quickJoin']) {
+      if (changes[id]) settings[id] = changes[id].newValue;
+    }
+    if (changes.roomKey && !roomEdited) room.value = settings.roomKey || '';
+    if (changes.roomKey || changes.recentRooms || changes.roomNotes) renderRooms();
+  });
+  await load(true);
 });

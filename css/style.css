@@ -108,21 +108,22 @@
 
 /* Success notification */
 .w2g-notification.success {
-  background-color: #4CAF50 !important;
+  background-color: #21662a !important;
 }
 
 /* Error notification */
 .w2g-notification.error {
-  background-color: #f44336 !important;
+  background-color: #a3211b !important;
 }
 
 /* Info notification */
 .w2g-notification.info {
-  background-color: #2196F3 !important;
+  background-color: #14578c !important;
 }
 
 /* Notification message */
 .w2g-notification-message {
+  overflow-wrap: anywhere;
   margin-bottom: 0 !important;
   line-height: 1.4 !important;
 }
@@ -146,8 +147,121 @@
   font-family: Roboto, Arial, sans-serif !important;
   cursor: pointer !important;
   transition: all 0.2s ease !important;
-  outline: none !important;
 }
+
+/* Keep Cancel under the pointer when the notice changes height. */
+.w2g-notification.w2g-playable {
+  width: min(300px, 100vw - 72px);
+  min-width: 0 !important;
+}
+
+.w2g-notification.w2g-playable.persistent,
+.w2g-playable .w2g-notification-button:hover {
+  transform: none !important;
+}
+
+.w2g-playable .w2g-notification-actions {
+  display: grid !important;
+  grid-template-columns: 1fr 1.6fr;
+}
+
+.w2g-playable .w2g-notification-button {
+  padding: 6px 4px !important;
+}
+
+.w2g-notification-button:disabled,
+.w2g-notification-button[aria-disabled="true"],
+.w2g-stop[aria-disabled="true"] {
+  cursor: wait !important;
+}
+
+.w2g-notification-button:focus-visible,
+.w2g-playlist button:focus-visible,
+.w2g-short:focus-visible {
+  outline: 2px solid currentColor !important;
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .w2g-notification, .w2g-notification-button {
+    transition: none !important;
+  }
+}
+
+.w2g-playlist {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  font: 14px/1.4 Roboto, Arial, sans-serif;
+  color: white;
+  overflow-wrap: anywhere;
+}
+
+.w2g-playlist [role=status]:empty { position: absolute; }
+.w2g-playlist:has(.w2g-stop) [role=status] {
+  min-width: 18ch;
+  font-variant-numeric: tabular-nums;
+}
+.w2g-playlist [role=status]:not(:empty) {
+  padding: 4px 8px;
+  background: #292929;
+  border-radius: 6px;
+}
+
+.w2g-playlist.loading {
+  position: fixed;
+  bottom: 20px;
+  left: 20px;
+  z-index: 999999;
+}
+
+.w2g-playlist button, .w2g-short {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  cursor: pointer;
+  gap: 6px;
+  font-family: Roboto, Arial, sans-serif;
+}
+
+.w2g-playlist button {
+  background: #505050;
+  color: white;
+  font-size: 14px;
+  font-weight: 500;
+  border-radius: 18px;
+  padding: 6px 14px;
+  min-height: 36px;
+}
+
+.w2g-playlist button:hover { background: #333; }
+.w2g-playlist button img, .w2g-short img { width: 24px !important; height: 24px !important; }
+
+.w2g-short {
+  flex-direction: column;
+  width: 48px;
+  height: 78px;
+  flex: none;
+  padding: 0;
+  color: var(--yt-spec-text-primary, #111);
+  background: transparent;
+  font-size: 12px;
+}
+
+.w2g-short img {
+  background: #f2f2f2;
+  padding: 12px;
+  box-sizing: content-box;
+  border-radius: 50%;
+}
+
+html[dark] .w2g-short { color: white; }
+html[dark] .w2g-short img { background: #303030; }
+.w2g-short:hover img { filter: brightness(.85); }
+.w2g-short.processing { cursor: progress; }
 
 /* Notification button hover */
 .w2g-notification-button:hover {

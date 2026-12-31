@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-31
+
+### Added
+- Send a playlist in groups of 25, stop and resume, and check unconfirmed deliveries. Y2W reports unavailable videos and the 500-video limit.
+- Send or queue the current Short from its action column. Use **Play now** and confirm to switch playback for everyone after adding a single video.
+
+### Fixed
+- Playlist covers use the first video's title. An expired saved room can be replaced until the first delivery is confirmed.
+- Long playlists load past 100 videos and skip suggestions. Each paused list keeps its place in the tab. A lost reply prompts a check before retrying.
+- Each **Play now** notice targets its own send, even if the same video was added to another room.
+
+### Changed
+- The popup opens on your room, queue and earlier rooms. First setup and rejected keys open the key form. Settings keeps the manual room field, Auto-sync, Quick Join and shortcuts.
+- **Copy link** copies the room address only when clicked. Removed automatic copying and the scripting permission. Existing settings and rooms are preserved.
+- Local `roomNotes` remember the first video and date for current and recent rooms. Missing titles use YouTube oEmbed without cookies, with a three-second limit.
+- The service worker tracks playlist batches and Play now destinations across worker restarts. YouTube receives the result of a send without the room address or key.
+
 ## [1.3.3] - 2026-12-31
 
 ### Fixed

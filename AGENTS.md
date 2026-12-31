@@ -60,6 +60,7 @@ To load the extension in Chrome:
 
 ```bash
 npm install            # once, installs playwright for the tests
+node --test test/*.test.mjs  # offline, including the popup and service worker
 npm run smoke          # needs network + a free Chromium (~1 GB RAM); never clicks, never calls the W2G API
 npm run browser        # needs network + ~4 GB free RAM, ~4 min; uses the extension for real, W2G is faked
 npm run api            # offline; W2G_KEY=<key> npm run api creates real temporary rooms
@@ -75,9 +76,11 @@ YouTube markup changes often. Thumbnail discovery in `js/content.js` is structur
 The extension follows Chrome Extension Manifest V3 architecture with three main components:
 
 ### 1. Background Service Worker (`js/background.js`)
-- Handles API communication with Watch2Gether
-- Processes messages from content scripts
-- Makes POST requests to W2G API endpoint: `https://api.w2g.tv/rooms/{roomKey}/playlists/current/playlist_items/sync_update`
+- Serialize sends, queue delivery, playlist batches and playback on `sendLine`. Use `serial` for queue and room history updates.
+- `sendToW2G {videoUrl, videoTitle}` returns `title`, `hasRoom`, `canPlayNow` and a random `sendId` for eligible sends. Keep API keys, room identifiers and addresses out of page messages and logs.
+- `sendBatch {batch, items, checked?}` takes up to 25 videos. Advance by `sent`, including on partial failures. Stop on `roomChanged` and resume with a new batch ID. A missing reply or an `uncertain` result requires the user to check the room. Set `checked` only after “They are there”.
+- `playNow {videoUrl, sendId}` posts to the original room's `/sync_update` after confirmation. `storage.session` holds batch destinations and the last 20 eligible sends by ID, tab and video.
+- Look up missing titles with YouTube oEmbed without cookies, falling back to "YouTube video" after at most three seconds.
 
 ### 2. Content Script (`js/content.js`)
 - Injected into YouTube pages
@@ -87,19 +90,18 @@ The extension follows Chrome Extension Manifest V3 architecture with three main 
 - Uses the y2w.svg icon for the button
 
 ### 3. Popup Interface (`popup.html` + `js/popup.js`)
-- Configuration UI for API key and room access key
-- Stores credentials in Chrome Storage Sync
-- Provides connection testing functionality
+- Shows setup for a missing or rejected API key, otherwise the current room, queue and earlier rooms. Only **Copy link** writes to the clipboard.
+- Settings writes the room only after the user edits it. Real requests determine key validity.
 - Styled with `css/popup.css`
 
 ## Key Technical Details
 
 - **Extension Name**: Y2W - YouTube to Watch2Gether
-- **Storage**: Uses `chrome.storage.sync` for persisting API credentials
-- **Permissions**: Requires `storage`, `tabs`, `scripting`, `contextMenus`, and host permissions for `https://w2g.tv/*` and `https://api.w2g.tv/*`
+- **Storage**: `chrome.storage.sync` keeps credentials, settings and recent rooms. Ignore the old `autoCopy` value. `chrome.storage.local` keeps the queue and `roomNotes` (first title, timestamp and creation flag for current and recent rooms).
+- **Permissions**: Requires `storage`, `tabs`, `contextMenus` and host permissions for `*://*.youtube.com/*`, `https://w2g.tv/*` and `https://api.w2g.tv/*`. The scripting permission was removed in 1.4.0.
 - **Content Script Matching**: Runs on all YouTube URLs (`*://*.youtube.com/*`)
 - **Content Script CSS**: Injects `css/style.css` for button styling
-- **API Integration**: Requires W2G API key and room access key for authentication
+- **API Integration**: Requires a W2G API key. A room stream key is optional.
 - **Web Accessible Resources**: Makes `assets/icons/y2w.svg` available to content scripts
 
 ## Testing Considerations
