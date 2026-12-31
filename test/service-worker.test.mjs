@@ -53,7 +53,7 @@ function browser({ openPopup, autoCopy = true } = {}) {
       commands: { onCommand: event },
     };
     vm.runInNewContext(source, {
-      chrome, URL, setTimeout, clearTimeout,
+      chrome, URL, AbortSignal, setTimeout, clearTimeout,
       console: { log() {}, error() {} },
       fetch: async () => ({ ok: true }),
     });

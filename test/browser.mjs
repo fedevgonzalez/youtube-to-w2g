@@ -37,6 +37,7 @@ const apiRoute = async (route) => {
   const req = route.request();
   api.calls.push({ url: req.url(), body: req.postDataJSON() });
   if (api.mode === 'offline') return route.abort('internetdisconnected');
+  if (api.mode === 'slow') await new Promise((r) => setTimeout(r, 600));
   if (api.mode === '403') return route.fulfill({ status: 403, contentType: 'text/plain', body: 'Forbidden' });
   if (req.url().endsWith('/rooms/create.json')) return route.fulfill({ json: { streamkey: FAKE_ROOM } });
   return route.fulfill({ json: { ok: true } });
@@ -318,6 +319,22 @@ try {
       if (!results.length) note('8 preview', 'INCONCLUSIVE', 'YouTube showed no animated preview over the cards');
       else check('8 preview: the button stays over the preview and sends that video', results.every(r => r.ok), `${results.filter(r => r.ok).length}/${results.length} ` + JSON.stringify(results.filter(r => !r.ok)));
       await yt.mouse.move(1275, 895);
+    }
+
+    // 9. Three videos clicked faster than W2G answers: none is lost, none is repeated, and each one says what happened
+    {
+      const cards = await yt.evaluate(() => [...document.querySelectorAll('ytd-video-renderer a.w2g-thumb-host')].slice(1, 4).map((a) => ({ href: a.getAttribute('href'), title: a.closest('ytd-video-renderer').querySelector('#video-title')?.textContent.trim() })));
+      await yt.waitForTimeout(4500); // the notices of the case before are gone, and its videos can be sent again
+      const before = (await notifs(yt)).length;
+      api.calls = []; api.mode = 'slow';
+      await yt.evaluate(() => { const b = [...document.querySelectorAll('ytd-video-renderer a.w2g-thumb-host .w2g-thumbnail-button')].slice(1, 4); [...b, b[2], b[0]].forEach((x) => x.click()); });
+      const got = (await waitNotifs(yt, before + 3)).slice(before);
+      const shown = await yt.locator('.w2g-notification').count();
+      await yt.waitForTimeout(1500);
+      api.mode = 'ok';
+      check('9 quick clicks: the three videos go out, in order and once each', JSON.stringify(api.calls.map((c) => c.body?.add_items?.map((i) => i.url).join())) === JSON.stringify(cards.map((c) => WATCH_URL(videoId(c.href)))), `sent=${JSON.stringify(api.calls.map((c) => c.body?.add_items?.[0]?.title))}`);
+      check('9 quick clicks: one notice per video, with its title, all on screen', got.length === 3 && shown === 3 && cards.every((c, i) => got[i].startsWith(`${c.title}: Video added`)), `shown=${shown} ${JSON.stringify(got)}`);
+      if (process.env.Y2W_SHOT) await yt.screenshot({ path: process.env.Y2W_SHOT });
     }
 
     // 5. Service worker stops and comes back: no repeated notices

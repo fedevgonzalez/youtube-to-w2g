@@ -40,7 +40,6 @@
 .w2g-button.processing {
   background-color: rgba(255, 153, 0, 0.3) !important;
   cursor: wait !important;
-  pointer-events: none !important;
 }
 
 .w2g-button.processing::after {
@@ -273,7 +272,6 @@ html[dark] .w2g-button,
 
 /* Processing state for thumbnail button */
 .w2g-thumbnail-button.processing {
-  pointer-events: none !important;
   background-color: rgba(255, 152, 0, 0.3) !important;
 }
 

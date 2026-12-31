@@ -127,6 +127,8 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       .then(result => sendResponse(result))
       .catch(error => sendResponse({ success: false, error: error.message }));
     return true; // Keep message channel open for async response
+  } else if (request.action === 'isSending') {
+    sendResponse({ sending: isSending(request.videoUrl) });
   } else if (request.action === 'queueAdd') {
     queueAdd(request.videoUrl, request.videoTitle)
       .then(result => sendResponse(result))
@@ -241,8 +243,10 @@ function handleSendToW2G(videoUrl, videoTitle, tabId = null) {
 
 // fetch() rejects only when there is no answer at all; its own message ("Failed to fetch") says nothing to a person
 // The key goes in the body, so a redirect is refused: it would be posted again to wherever it points
+// The time limit keeps an answer that never comes from holding back the videos waiting behind it
 function postToW2G(url, options) {
-  return fetch(url, { ...options, redirect: 'error' }).catch((error) => {
+  return fetch(url, { ...options, redirect: 'error', signal: AbortSignal.timeout(25000) }).catch((error) => {
+    if (error.name === 'TimeoutError') throw error;
     console.error('W2G request failed:', error);
     throw new Error('Could not reach Watch2Gether. Check your connection and try again.');
   });
@@ -295,21 +299,39 @@ function apiErrorMessage(status) {
   return 'Watch2Gether did not accept the video. Check the room in the extension settings.';
 }
 
+// Sends go out one at a time, from any tab, menu or shortcut: a video sent while the first one creates the
+// room waits for that room instead of creating another. Copying the room address stays out of the line
+let sendLine = Promise.resolve();
+const inLine = new Set(); // waiting or being sent
+async function sendItems(items, tabId = null) {
+  inLine.add(items);
+  const sent = sendLine.then(() => postItems(items)).finally(() => inLine.delete(items));
+  sendLine = sent.catch(() => {});
+  const result = await sent;
+  if (result.roomUrl) await autoCopyRoomUrl(result.roomUrl, tabId);
+  return result;
+}
+
+// The page asks before telling the person that a video is taking too long
+function isSending(videoUrl) {
+  return [...inLine].some((items) => items.some((i) => i.url === videoUrl));
+}
+
 /**
- * Sends one or more videos to Watch2Gether via API
+ * Sends one or more videos to Watch2Gether via API. Never rejects. Call it through sendItems
  *
  * Creates a new room (first item is the room's initial video, the rest are
  * added to it) or adds all items to the existing room in a single request.
  * Handles authentication, error handling, and the 403 -> new room fallback.
  *
  * @param {Array<{url: string, title: string}>} items - Videos to send
- * @param {number|null} tabId - Tab used for one-time auto-copy notification
  * @param {boolean} newRoom - Create a room even if one is saved (it refused the videos)
  * @returns {Promise<Object>} Result object with success status, count, `sent`
  *   (items delivered, in order - also on errors) and room URL/error message
  */
-async function sendItems(items, tabId = null, newRoom = false) {
+async function postItems(items, newRoom = false) {
   let sent = 0;
+  let newRoomUrl; // set once a room is created: it exists even if what follows fails
   try {
     // Get configuration from storage
     const config = await chrome.storage.sync.get(['apiKey', 'roomKey', 'createNewRoom']);
@@ -382,10 +404,10 @@ async function sendItems(items, tabId = null, newRoom = false) {
       // Build room URL - always use short format with streamkey
       const w2gUrl = `https://w2g.tv/?r=${roomKey}`;
 
+      newRoomUrl = w2gUrl;
+
       // Open the new room
       await chrome.tabs.create({ url: w2gUrl });
-
-      await autoCopyRoomUrl(w2gUrl, tabId);
 
       // Remaining items go into the freshly created room
       if (items.length > 1) {
@@ -435,7 +457,7 @@ async function sendItems(items, tabId = null, newRoom = false) {
           // The new room replaces the saved one only once it exists. If the user
           // switched rooms meanwhile, the videos go to that one instead
           const current = await chrome.storage.sync.get(['roomKey']);
-          return sendItems(items, tabId, current.roomKey === roomKey);
+          return postItems(items, current.roomKey === roomKey);
         }
         throw new Error(apiErrorMessage(response.status));
       }
@@ -452,8 +474,6 @@ async function sendItems(items, tabId = null, newRoom = false) {
       //   await chrome.tabs.update(w2gTab.id, { active: true });
       // }
 
-      await autoCopyRoomUrl(w2gUrl, tabId);
-
       return {
         success: true,
         message: items.length > 1 ? `${items.length} videos added to W2G playlist!` : 'Video added to W2G playlist!',
@@ -468,7 +488,8 @@ async function sendItems(items, tabId = null, newRoom = false) {
 
   } catch (error) {
     console.error('Error sending to W2G:', error);
-    return { success: false, error: error.message, sent };
+    const late = error.name === 'TimeoutError';
+    return { success: false, error: late ? 'Watch2Gether is taking too long. Check the room before sending again.' : error.message, sent, roomUrl: newRoomUrl };
   }
 }
 
